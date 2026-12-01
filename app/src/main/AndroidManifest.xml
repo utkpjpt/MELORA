@@ -35,10 +35,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
 
-    <!-- Microphone, Bluetooth, and Wi-Fi features (not strictly required) -->
+    <!-- Microphone feature for music recognition (not required) -->
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
-    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
-    <uses-feature android:name="android.hardware.wifi" android:required="false" />
 
     <!-- Required for installing downloaded updates. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -65,7 +63,7 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="false"
-        android:theme="@style/Theme.Convx"
+        android:theme="@style/Theme.Melora"
         tools:targetApi="tiramisu">
         <uses-library
             android:name="org.apache.http.legacy"
@@ -74,7 +72,7 @@
         <activity
             android:name=".ui.screens.CrashActivity"
             android:exported="false"
-            android:theme="@style/Theme.Convx"
+            android:theme="@style/Theme.Melora"
             android:excludeFromRecents="true"
             android:process=":crash" />
 
@@ -87,7 +85,7 @@
             android:icon="@mipmap/ic_launcher"
             android:label="@string/app_name"
             android:roundIcon="@mipmap/ic_launcher_round"
-            android:theme="@style/Theme.Convx.Starting" />
+            android:theme="@style/Theme.Melora.Starting" />
 
         <activity
             android:name=".MainActivity"
@@ -95,7 +93,7 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:supportsPictureInPicture="true"
             android:launchMode="singleTask"
-            android:theme="@style/Theme.Convx"
+            android:theme="@style/Theme.Melora"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -118,18 +116,18 @@
                 <data android:pathPrefix="/listen" />
             </intent-filter>
 
-            <!-- Party invite: convx://party/CODE -->
+            <!-- Party invite: melora://party/CODE -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
 
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
 
-                <data android:scheme="convx" />
+                <data android:scheme="melora" />
                 <data android:host="party" />
             </intent-filter>
 
-            <!-- General Convx scheme for direct deep links (convx://watch?v=..., convx://playlist?list=..., etc.) -->
+            <!-- General Melora scheme for direct deep links (melora://watch?v=..., melora://playlist?list=..., etc.) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
@@ -137,7 +135,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
 
-                <data android:scheme="convx" />
+                <data android:scheme="melora" />
             </intent-filter>
 
             <!-- Custom scheme for direct opens from browser (works in ALL browsers) -->
@@ -182,7 +180,7 @@
                 <data android:pathPrefix="/search" />
             </intent-filter>
 
-            <!-- Convx domain filter -->
+            <!-- Melora domain filter -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
@@ -193,7 +191,7 @@
 
                 <data android:scheme="http" />
                 <data android:scheme="https" />
-                <data android:host="convx.aryavl.com" />
+                <data android:host="melora.aryavl.com" />
                 <!-- video prefix -->
                 <data android:pathPrefix="/v/" />
                 <data android:pathPrefix="/watch" />
@@ -253,7 +251,7 @@
             android:name=".core.updater.UpdateInstallActivity"
             android:exported="false"
             android:excludeFromRecents="true"
-            android:theme="@style/Theme.Convx" />
+            android:theme="@style/Theme.Melora" />
 
         <receiver
             android:name=".core.updater.UpdateInstallReceiver"
@@ -513,9 +511,9 @@
             android:label="@string/widget_music_player">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.convx.music.widget.PLAY_PAUSE" />
-                <action android:name="com.convx.music.widget.LIKE" />
-                <action android:name="com.convx.music.widget.UPDATE_WIDGET" />
+                <action android:name="com.melora.music.widget.PLAY_PAUSE" />
+                <action android:name="com.melora.music.widget.LIKE" />
+                <action android:name="com.melora.music.widget.UPDATE_WIDGET" />
             </intent-filter>
 
             <meta-data
@@ -528,7 +526,7 @@
             android:name=".widget.WidgetConfigActivity"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:theme="@style/Theme.Convx">
+            android:theme="@style/Theme.Melora">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
             </intent-filter>
@@ -541,7 +539,7 @@
             android:label="@string/widget_now_playing">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.convx.music.widget.UPDATE_WIDGET" />
+                <action android:name="com.melora.music.widget.UPDATE_WIDGET" />
             </intent-filter>
 
             <meta-data
@@ -556,7 +554,7 @@
             android:label="@string/widget_lyrics">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.convx.music.widget.UPDATE_WIDGET" />
+                <action android:name="com.melora.music.widget.UPDATE_WIDGET" />
             </intent-filter>
 
             <meta-data
@@ -571,9 +569,9 @@
             android:label="@string/widget_turntable">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.convx.music.widget.TURNTABLE_PLAY_PAUSE" />
-                <action android:name="com.convx.music.widget.TURNTABLE_LIKE" />
-                <action android:name="com.convx.music.widget.UPDATE_TURNTABLE_WIDGET" />
+                <action android:name="com.melora.music.widget.TURNTABLE_PLAY_PAUSE" />
+                <action android:name="com.melora.music.widget.TURNTABLE_LIKE" />
+                <action android:name="com.melora.music.widget.UPDATE_TURNTABLE_WIDGET" />
             </intent-filter>
 
             <meta-data
@@ -584,7 +582,7 @@
         <!-- Google Cast Options Provider -->
         <meta-data
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
-            android:value="com.convx.music.cast.CastOptionsProvider" />
+            android:value="com.melora.music.cast.CastOptionsProvider" />
     </application>
 
 </manifest>

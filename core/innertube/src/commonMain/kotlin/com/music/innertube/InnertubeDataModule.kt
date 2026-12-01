@@ -1,10 +1,10 @@
 package com.music.innertube
 
-import com.convx.music.playback.AudioStreamResolver
-import com.convx.music.account.MusicAccountRepository
-import com.convx.music.catalog.MusicCatalogRepository
-import com.convx.music.library.MusicLibraryRemoteDataSource
-import com.convx.music.library.MusicPlaylistRemoteDataSource
+import com.melora.music.playback.AudioStreamResolver
+import com.melora.music.account.MusicAccountRepository
+import com.melora.music.catalog.MusicCatalogRepository
+import com.melora.music.library.MusicLibraryRemoteDataSource
+import com.melora.music.library.MusicPlaylistRemoteDataSource
 import com.music.innertube.account.InnertubeMusicAccountRepository
 import com.music.innertube.catalog.InnertubeMusicCatalogRepository
 import com.music.innertube.library.InnertubeMusicLibraryDataSource

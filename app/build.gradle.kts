@@ -27,7 +27,7 @@ plugins {
 }
 
 android {
-    namespace = "com.convx.music"
+    namespace = "com.melora.music"
     compileSdk = 37
     ndkVersion = "27.0.12077973"
 
@@ -41,7 +41,7 @@ android {
         versionName = appVersionName
         buildConfigField("Boolean", "GITHUB_UPDATER_ENABLED", (project.findProperty("githubUpdater") == "true").toString())
 
-        testInstrumentationRunner = providers.gradleProperty("convxTestRunner")
+        testInstrumentationRunner = providers.gradleProperty("meloraTestRunner")
             .orElse("androidx.test.runner.AndroidJUnitRunner").get()
         vectorDrawables.useSupportLibrary = true
 
@@ -85,10 +85,10 @@ android {
         create("universal") {
             dimension = "abi"
             buildConfigField("String", "ARCHITECTURE", "\"universal\"")
-            // Use mmkv-legacy (1.3.x) so a single universal APK supports both
-            // 64-bit (arm64-v8a, x86_64) and 32-bit (armeabi-v7a) phones cleanly.
+            // 64-bit only: MMKV (native KV store) ships no 32-bit binaries, so a
+            // 32-bit slice would crash at load time. armeabi/x86 flavors removed.
             ndk {
-                abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a", "x86_64"))
+                abiFilters.addAll(listOf("arm64-v8a", "x86_64"))
             }
         }
         create("arm64") {
@@ -128,9 +128,6 @@ android {
             storePassword = localProperties.getProperty("STORE_PASSWORD") ?: System.getenv("STORE_PASSWORD")
             keyAlias = localProperties.getProperty("KEY_ALIAS") ?: System.getenv("KEY_ALIAS")
             keyPassword = localProperties.getProperty("KEY_PASSWORD") ?: System.getenv("KEY_PASSWORD")
-            enableV1Signing = true
-            enableV2Signing = true
-            enableV3Signing = true
         }
         getByName("debug") {
             keyAlias = "androiddebugkey"
@@ -144,12 +141,10 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            isCrunchPngs = true
+            isCrunchPngs = false
             isDebuggable = false
-            signingConfig = if (file("keystore/release.keystore").exists()) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            if (file("keystore/release.keystore").exists()) {
+                signingConfig = signingConfigs.getByName("release")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -216,7 +211,7 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = true
+            useLegacyPackaging = false
             keepDebugSymbols += listOf(
                 "**/libandroidx.graphics.path.so",
                 "**/libdatastore_shared_counter.so"
@@ -281,7 +276,7 @@ dependencies {
     implementation(libs.activity)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.datastore)
-    "universalImplementation"(libs.mmkv.legacy)
+    "universalImplementation"(libs.mmkv)
     "arm64Implementation"(libs.mmkv)
     "x86_64Implementation"(libs.mmkv)
     "arm32Implementation"(libs.mmkv.legacy)

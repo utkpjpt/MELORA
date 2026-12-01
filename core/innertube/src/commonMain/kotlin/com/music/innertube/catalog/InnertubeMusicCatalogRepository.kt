@@ -1,22 +1,22 @@
 package com.music.innertube.catalog
 
-import com.convx.music.catalog.CatalogAlbumPage
-import com.convx.music.catalog.CatalogArtist
-import com.convx.music.catalog.CatalogArtistPage
-import com.convx.music.catalog.CatalogEntry
-import com.convx.music.catalog.CatalogError
-import com.convx.music.catalog.CatalogHomePage
-import com.convx.music.catalog.CatalogId
-import com.convx.music.catalog.CatalogLibraryCollection
-import com.convx.music.catalog.CatalogLibraryPage
-import com.convx.music.catalog.CatalogPlaylistPage
-import com.convx.music.catalog.CatalogResult
-import com.convx.music.catalog.CatalogSection
-import com.convx.music.catalog.CatalogSearchFilter
-import com.convx.music.catalog.CatalogSearchPage
-import com.convx.music.catalog.CatalogTrackPage
-import com.convx.music.catalog.MusicCatalogRepository
-import com.convx.music.catalog.YOUTUBE_MUSIC_PROVIDER
+import com.melora.music.catalog.CatalogAlbumPage
+import com.melora.music.catalog.CatalogArtist
+import com.melora.music.catalog.CatalogArtistPage
+import com.melora.music.catalog.CatalogEntry
+import com.melora.music.catalog.CatalogError
+import com.melora.music.catalog.CatalogHomePage
+import com.melora.music.catalog.CatalogId
+import com.melora.music.catalog.CatalogLibraryCollection
+import com.melora.music.catalog.CatalogLibraryPage
+import com.melora.music.catalog.CatalogPlaylistPage
+import com.melora.music.catalog.CatalogResult
+import com.melora.music.catalog.CatalogSection
+import com.melora.music.catalog.CatalogSearchFilter
+import com.melora.music.catalog.CatalogSearchPage
+import com.melora.music.catalog.CatalogTrackPage
+import com.melora.music.catalog.MusicCatalogRepository
+import com.melora.music.catalog.YOUTUBE_MUSIC_PROVIDER
 import com.music.innertube.InnertubeRepository
 import com.music.innertube.SearchFilter
 import com.music.innertube.models.AlbumItem
@@ -41,7 +41,7 @@ class InnertubeMusicCatalogRepository(
     private val innertube: InnertubeRepository,
 ) : MusicCatalogRepository {
     override suspend fun searchSuggestions(query: String) = innertube.searchSuggestions(query).toCatalogResult {
-        com.convx.music.catalog.CatalogSearchSuggestions(
+        com.melora.music.catalog.CatalogSearchSuggestions(
             queries = it.queries.distinct(),
             entries = it.recommendedItems.mapNotNull { entry -> entry.toCatalogEntry() },
         )
@@ -299,7 +299,7 @@ private fun YTItem.toCatalogEntry(): CatalogEntry? = when (this) {
         artworkUrls = listOf(thumbnail),
         artists = artists.map(InnertubeArtist::toCatalogArtist),
         album = album?.let {
-            com.convx.music.catalog.CatalogAlbumReference(
+            com.melora.music.catalog.CatalogAlbumReference(
                 id = CatalogId(YOUTUBE_MUSIC_PROVIDER, it.id),
                 title = it.name,
             )

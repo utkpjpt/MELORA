@@ -1,4 +1,4 @@
-# Convx Sync — Listen Together server
+# Melora Sync — Listen Together server
 
 Cloudflare Worker + Durable Objects. One Durable Object per room code; that
 object owns membership, host, playback position and the queue, so there is
@@ -13,7 +13,7 @@ npx wrangler deploy
 ```
 
 You get `https://convx-sync.<subdomain>.workers.dev`. Put
-`wss://convx-sync.<subdomain>.workers.dev` into the app under
+`wss://melora-sync.<subdomain>.workers.dev` into the app under
 **Settings → Integrations → Listen Together → custom server URL**.
 
 Check it is alive:

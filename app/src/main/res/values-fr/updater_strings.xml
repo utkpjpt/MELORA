@@ -35,7 +35,7 @@
     <string name="mobile_network_warning">Le téléchargement de mises à jour via un réseau mobile ou en itinérance peut entraîner des frais supplémentaires.</string>
     <string name="update_size">Taille de la mise à jour : %1$s Mo</string>
     <string name="check_internet_connection">Vérifiez votre connexion Internet et réessayez.</string>
-    <string name="convx_version">Version de MELORA : %1$s</string>
+    <string name="melora_version">Version de MELORA : %1$s</string>
     <string name="last_checked">Dernière vérification : %1$s</string>
     <string name="install">Installer</string>
     <string name="check_for_update">Rechercher une mise à jour</string>
@@ -53,13 +53,13 @@
     <string name="later">Plus tard</string>
 
 
-    <string name="convx_title">MELORA</string>
+    <string name="melora_title">MELORA</string>
     <string name="developer_section">DÉVELOPPEUR</string>
     <string name="collaborator_section">COLLABORATEUR</string>
     <string name="app_info_section">INFORMATIONS DE L\'APPLICATION</string>
     <string name="community_section">COMMUNAUTÉ</string>
-    <string name="developer_name">Aryan (CosmicTaser)</string>
-    <string name="app_developer">Développeur principal</string>
+    <string name="developer_name">ZIOLEX VT</string>
+    <string name="app_developer">Développeur</string>
     <string name="website">Site web</string>
     <string name="collaborator_tboyke">T-Boyke</string>
     <string name="collaborator_role">Collaborateur</string>

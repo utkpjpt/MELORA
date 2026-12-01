@@ -1,0 +1,54 @@
+/**
+ * Melora Project (C) 2026
+ * Licensed under GPL-3.0 | See git history for contributors
+ */
+
+package com.melora.music.ui.screens.settings.integrations
+
+import com.melora.music.ui.utils.appTopBarWindowInsets
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import com.melora.music.ui.ios.compat.AppTheme
+import com.melora.music.ui.ios.compat.Icon
+import com.melora.music.ui.ios.compat.Text
+import androidx.compose.material3.TopAppBarScrollBehavior
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavController
+import com.melora.music.LocalPlayerAwareWindowInsets
+import com.melora.music.R
+import com.melora.music.ui.component.IconButton
+import com.melora.music.ui.component.IntegrationCard
+import com.melora.music.ui.component.IntegrationCardItem
+import com.melora.music.ui.utils.backToMain
+import com.melora.music.ui.screens.settings.SettingsPage
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun IntegrationScreen(
+    navController: NavController,
+    scrollBehavior: TopAppBarScrollBehavior,
+) {
+    SettingsPage(
+        navController = navController,
+        title = stringResource(R.string.integrations),
+        pageColor = AppTheme.colorScheme.background,
+        horizontalPadding = 16.dp,
+    ) {
+        IntegrationCard(
+            title = "Services",
+            items = emptyList()
+        )
+    
+    }
+}

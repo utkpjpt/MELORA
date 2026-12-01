@@ -1,9 +1,9 @@
 package com.music.innertube.library
 
-import com.convx.music.library.MusicLibraryMutationError
-import com.convx.music.library.MusicLibraryMutationResult
-import com.convx.music.library.MusicPlaylistCreationResult
-import com.convx.music.library.MusicPlaylistRemoteDataSource
+import com.melora.music.library.MusicLibraryMutationError
+import com.melora.music.library.MusicLibraryMutationResult
+import com.melora.music.library.MusicPlaylistCreationResult
+import com.melora.music.library.MusicPlaylistRemoteDataSource
 import com.music.innertube.InnertubeRepository
 import kotlinx.coroutines.CancellationException
 
