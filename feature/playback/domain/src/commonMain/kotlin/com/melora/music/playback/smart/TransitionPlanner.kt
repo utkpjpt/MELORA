@@ -43,9 +43,9 @@ data class TransitionTrackInfo(
     val albumId: String = "",
 )
 
-private const val AUTO_MIN_SECONDS = 4.0
-private const val AUTO_FAST_TRACK_MIN_SECONDS = 6.0
-private const val AUTO_FALLBACK_SECONDS = 8.0
+private const val AUTO_MIN_SECONDS = 3.2
+private const val AUTO_FAST_TRACK_MIN_SECONDS = 4.0
+private const val AUTO_FALLBACK_SECONDS = 6.0
 
 /** Below this a track would spend too much of itself transitioning to be worth planning. */
 private const val MIN_SMART_DURATION_SECONDS = 45.0
@@ -717,10 +717,44 @@ private fun blendAffinity(analysis: TrackAnalysis, nextAnalysis: TrackAnalysis):
 }
 
 /** Longest overlap, in seconds, that [affinity] justifies. */
-private fun blendCapSeconds(affinity: Double): Double = 8.0 + affinity * 16.0
+private fun blendCapSeconds(affinity: Double, highBeats: Boolean = false): Double =
+    if (highBeats) 6.5 + affinity * 7.5 else 8.0 + affinity * 12.0
 
 /** Longest overlap, in beats (a multiple of four), that [affinity] justifies. */
-private fun blendCapBeats(affinity: Double): Int = (8 + (affinity * 24).toInt()) / 4 * 4
+private fun blendCapBeats(affinity: Double, highBeats: Boolean = false): Int =
+    if (highBeats) (8 + (affinity * 12).toInt()) / 4 * 4 else (8 + (affinity * 20).toInt()) / 4 * 4
+
+/** 0..1 intensity score around [atSeconds] from BPM & energy curves so high beats get high-beat timing. */
+private fun beatEnergyLevel(analysis: TrackAnalysis, atSeconds: Double): Double {
+    val bpm = analysis.bpm.orZero()
+    val effectiveBpm = if (bpm > 0 && bpm < 90.0) bpm * 2.0 else bpm
+    val tempoScore = if (effectiveBpm > 0.0) ((effectiveBpm - 95.0) / 55.0).coerceIn(0.0, 1.0) else 0.4
+    val curve = analysis.lowEnergyCurve.ifEmpty { analysis.energyCurve }
+    val localLevel = if (curve.size >= 2) {
+        val peak = curve.maxOfOrNull { it.energy }?.takeIf { it > 0.0 } ?: 1.0
+        val sample = levelBefore(analysis, atSeconds.coerceAtLeast(1.0), 8.0)
+            ?: (curve.filter { abs(it.time - atSeconds) <= 8.0 }.takeIf { it.isNotEmpty() }?.let { pts ->
+                pts.sumOf { it.energy } / pts.size / peak
+            })
+        sample ?: 0.5
+    } else {
+        0.5
+    }
+    return 0.55 * tempoScore + 0.45 * localLevel
+}
+
+/** Prefers strong beat-drop entries (main_drop / intro_drop / peak section) when entering at high beat energy. */
+private fun highBeatIncomingDrop(nextAnalysis: TrackAnalysis): Double {
+    val drop = rankMixInCandidates(nextAnalysis)
+        .firstOrNull { it.type == "main_drop" || it.type == "intro_drop" || it.type == "section_entry" }
+        ?.time
+    if (drop != null && drop.isFinite() && drop > 0.0) {
+        val interval = nextAnalysis.beatInterval.orZero().takeIf { it > 0 }
+            ?: if (nextAnalysis.bpm.orZero() > 0) 60 / nextAnalysis.bpm else 0.5
+        return nearestValue(nextAnalysis.downbeats, drop, max(0.5, interval * 2)) ?: drop
+    }
+    return incomingCuePoint(nextAnalysis)
+}
 
 /** Mean level over the [seconds] before [end], relative to the track's peak; null without an energy curve. */
 private fun levelBefore(analysis: TrackAnalysis, end: Double, seconds: Double = 10.0): Double? {
@@ -731,12 +765,16 @@ private fun levelBefore(analysis: TrackAnalysis, end: Double, seconds: Double = 
     return window.sumOf { it.energy } / window.size / peak
 }
 
-/** How long a mix should run when the tracks are related but not phrase-switchable. */
-private fun adaptiveOverlap(analysis: TrackAnalysis, nextAnalysis: TrackAnalysis): Overlap {
+/** How long a mix should run according to beats, tempo, and high-beat energy. */
+private fun adaptiveOverlap(
+    analysis: TrackAnalysis,
+    nextAnalysis: TrackAnalysis,
+    highBeats: Boolean = false,
+): Overlap {
     val currentBpm = analysis.bpm.orZero()
     val nextBpm = nextAnalysis.bpm.orZero()
     if (currentBpm <= 0 || nextBpm <= 0) {
-        return Overlap(AUTO_FALLBACK_SECONDS, 0, 1.0)
+        return Overlap(if (highBeats) 4.5 else AUTO_FALLBACK_SECONDS, 0, 1.0)
     }
 
     val ratio = normalizedTempoRatio(currentBpm, nextBpm)
@@ -745,16 +783,19 @@ private fun adaptiveOverlap(analysis: TrackAnalysis, nextAnalysis: TrackAnalysis
     val affinity = blendAffinity(analysis, nextAnalysis)
     val transitionBeats = when {
         vocalConflict -> 8
-        affinity >= 0.8 -> 32
+        highBeats && abs(1 - ratio) <= 0.10 -> 16
+        highBeats -> 8
+        affinity >= 0.8 -> 24
         affinity >= 0.55 -> 16
-        abs(1 - ratio) > 0.07 || (distance != null && distance > 4) -> 16
+        abs(1 - ratio) > 0.08 || (distance != null && distance > 4) -> 12
         else -> 8
     }
-    val beatSeconds = 60 / currentBpm
-    val minimumOverlap = if (currentBpm >= 140) AUTO_FAST_TRACK_MIN_SECONDS else AUTO_MIN_SECONDS
+    val foldedOutgoingBpm = if (currentBpm < 90.0 && highBeats) currentBpm * 2.0 else currentBpm
+    val beatSeconds = 60.0 / foldedOutgoingBpm
+    val minimumOverlap = if (highBeats || foldedOutgoingBpm >= 130.0) AUTO_FAST_TRACK_MIN_SECONDS else AUTO_MIN_SECONDS
 
     return Overlap(
-        overlap = clamp(transitionBeats * beatSeconds, minimumOverlap, blendCapSeconds(affinity)),
+        overlap = clamp(transitionBeats * beatSeconds, minimumOverlap, blendCapSeconds(affinity, highBeats)),
         transitionBeats = transitionBeats,
         incomingPlaybackRate = if (ratio in 0.9..1.1) {
             (clamp(1 / ratio, 0.9, 1.1) * 10000).roundToInt() / 10000.0
@@ -914,34 +955,45 @@ private fun plainCrossfadePlan(
     minFadeSeconds: Double,
     policy: TransitionPolicyVerdict,
 ): TransitionPlan {
-    // Vary plain fades by tempo or track length so long queues do not repeat one duration.
+    // Size fallback fades around the track's beat duration & exit energy so high-beat songs stay punchy
+    // and snap onto the incoming track's beat/section entry rather than dragging into a long crossfade.
     val bpm = analysis.bpm.orZero().takeIf { it > 0 }
         ?: nextAnalysis.bpm.orZero().takeIf { it > 0 }
-    val variedFade = if (bpm != null) {
-        standardFade * (120.0 / bpm).coerceIn(0.75, 1.35)
-    } else {
-        standardFade * (0.85 + (length % 23.0) / 23.0 * 0.3)
-    }
-    // A track that fades out can be left slowly; one that ends at full energy wants a quick exit.
     val outroLevel = levelBefore(analysis, mixAnchor)
-    val energyFactor = when {
-        outroLevel == null -> 1.0
-        outroLevel < 0.35 -> 1.4
-        outroLevel > 0.8 -> 0.8
-        else -> 1.0
+    val highBeats = (bpm != null && (bpm >= 120.0 || bpm in 60.0..88.0)) || (outroLevel ?: 0.5) >= 0.58
+    val beatLocked = if (bpm != null) {
+        val folded = if (bpm < 90.0 && highBeats) bpm * 2.0 else bpm
+        val beats = if (highBeats) 8.0 else 12.0
+        clamp(beats * (60.0 / folded), if (highBeats) 2.5 else minFadeSeconds, if (highBeats) 6.0 else 9.0)
+    } else {
+        val energyFactor = when {
+            outroLevel == null -> 0.85
+            outroLevel < 0.35 -> 1.15
+            outroLevel > 0.7 -> 0.65
+            else -> 0.85
+        }
+        clamp(standardFade * energyFactor, minFadeSeconds, if (highBeats) 6.0 else 9.0)
     }
-    val plainFade = clamp(variedFade * energyFactor, minFadeSeconds, 16.0)
-    val transitionStart = max(0.0, mixAnchor - plainFade)
+    val alignedEnd = timedValueNearOrBefore(analysis.downbeats, mixAnchor, 2.0, minFadeSeconds) ?: mixAnchor
+    val rawStart = max(0.0, alignedEnd - beatLocked)
+    val transitionStart = timedValueNearOrBefore(analysis.downbeats, rawStart, 1.5, 0.0) ?: rawStart
     val started = playbackTime >= transitionStart
+
+    val incomingEntry = if (highBeats) {
+        highBeatIncomingDrop(nextAnalysis)
+    } else {
+        sectionEntryCandidate(nextAnalysis)?.time ?: incomingStartPoint(nextAnalysis)
+    }
 
     return TransitionPlan(
         shouldStart = started,
         markerVisible = true,
         transitionStart = transitionStart,
-        transitionEnd = mixAnchor,
-        fadeSeconds = mixAnchor - transitionStart,
-        transitionStyle = TransitionStyle.EQUAL_POWER,
-        incomingCueTime = sectionEntryCandidate(nextAnalysis)?.time ?: incomingStartPoint(nextAnalysis),
+        transitionEnd = alignedEnd,
+        fadeSeconds = max(minFadeSeconds, alignedEnd - transitionStart),
+        transitionStyle = if (bpm != null && bpm > 0) TransitionStyle.DJ_FILTER else TransitionStyle.EQUAL_POWER,
+        filterSweep = if (bpm != null && bpm > 0) FILTER_SWEEP * 0.7 else 0.0,
+        incomingCueTime = incomingEntry,
         policyReasons = policy.reasons,
         reason = if (started) "smart-plain-crossfade" else "before-plain-crossfade-window",
     )
@@ -968,13 +1020,18 @@ private fun smartDjTransition(
             )
         }
 
-    val (overlap, transitionBeats, incomingPlaybackRate) = adaptiveOverlap(analysis, nextAnalysis)
+    val outgoingEnergy = beatEnergyLevel(analysis, mixAnchor)
+    val incomingEnergy = beatEnergyLevel(nextAnalysis, incomingCuePoint(nextAnalysis))
     val currentBpm = analysis.bpm.orZero()
     val nextBpm = nextAnalysis.bpm.orZero()
+    val highBeats = outgoingEnergy >= 0.56 || incomingEnergy >= 0.58 ||
+        (currentBpm >= 120.0 || nextBpm >= 120.0)
+
+    val (overlap, transitionBeats, incomingPlaybackRate) = adaptiveOverlap(analysis, nextAnalysis, highBeats)
     val handoffBpm = if (currentBpm > 0) currentBpm else nextBpm
     val sameBeatBlend = currentBpm > 0 && nextBpm > 0 &&
-        abs(1 - normalizedTempoRatio(currentBpm, nextBpm)) <= 0.08 &&
-        (analysis.beatConfidence.orZero() >= 0.2 || nextAnalysis.beatConfidence.orZero() >= 0.2)
+        abs(1 - normalizedTempoRatio(currentBpm, nextBpm)) <= 0.10 &&
+        (analysis.beatConfidence.orZero() >= 0.15 || nextAnalysis.beatConfidence.orZero() >= 0.15)
     val outgoingArrangementOverlap =
         if (sameBeatBlend && mixOutAnchor.type == "content_end") {
             min(ARRANGEMENT_OVERLAP_BEATS * 60 / currentBpm, MAX_DISCARDED_MUSIC_SECONDS)
@@ -983,19 +1040,19 @@ private fun smartDjTransition(
         }
     val mixEnd = max(0.0, mixAnchor - outgoingArrangementOverlap)
     val affinity = blendAffinity(analysis, nextAnalysis)
-    val capSeconds = blendCapSeconds(affinity)
+    val capSeconds = blendCapSeconds(affinity, highBeats)
     val maximumOverlap = minOf(
-        if (handoffBpm > 0) (blendCapBeats(affinity) * 60) / handoffBpm else capSeconds,
+        if (handoffBpm > 0) (blendCapBeats(affinity, highBeats) * 60) / handoffBpm else capSeconds,
         capSeconds,
         mixEnd * 0.4,
         if (nextLength > 0) nextLength * 0.4 else capSeconds,
     )
-    val handoffBeats = if (sameBeatBlend) 8 else 4
+    val handoffBeats = if (sameBeatBlend || highBeats) 8 else 4
     val beatSeconds = if (handoffBpm > 0) 60 / handoffBpm else 0.5
     val handoffSeconds = if (handoffBpm > 0) {
-        clamp((handoffBeats * 60) / handoffBpm, 2.0, if (sameBeatBlend) 6.0 else 5.0)
+        clamp((handoffBeats * 60) / handoffBpm, 2.0, if (highBeats) 4.8 else if (sameBeatBlend) 6.0 else 5.0)
     } else {
-        4.0
+        if (highBeats) 3.8 else 4.0
     }
     val analyzedPickup = nextAnalysis.audibleStartTime ?: nextAnalysis.pickupTime
     val pickupSeconds = if (analyzedPickup != null && analyzedPickup.isFinite() && analyzedPickup >= 0) {
@@ -1003,7 +1060,7 @@ private fun smartDjTransition(
     } else {
         0.0
     }
-    val incomingDropTime = incomingCuePoint(nextAnalysis)
+    val incomingDropTime = if (highBeats) highBeatIncomingDrop(nextAnalysis) else incomingCuePoint(nextAnalysis)
     val alignedIncomingBpm = alignTempoOctave(currentBpm, nextBpm)
     val requestedIncomingHandoff =
         if (sameBeatBlend && alignedIncomingBpm > 0) {
@@ -1020,7 +1077,7 @@ private fun smartDjTransition(
         }
     val rawIncomingCueTime = incomingStartPoint(nextAnalysis)
     val analyzedIncomingHandoff = nextAnalysis.mixInTime
-    val hasIncomingPreroll = analyzedIncomingHandoff.isFinite() &&
+    val hasIncomingPreroll = !highBeats && analyzedIncomingHandoff.isFinite() &&
         analyzedIncomingHandoff > rawIncomingCueTime + 0.5
     val incomingCueTime = if (hasIncomingPreroll) rawIncomingCueTime else incomingHandoffTime
     val introPreroll = max(
@@ -1034,7 +1091,7 @@ private fun smartDjTransition(
 
     if (sameBeatBlend && beatSeconds > 0) {
         val introDropTime = incomingHandoffTime / max(0.8, incomingPlaybackRate)
-        val totalOverlap = clamp(introDropTime, min(12.0, maximumOverlap), maximumOverlap)
+        val totalOverlap = clamp(introDropTime, min(if (highBeats) 6.0 else 10.0, maximumOverlap), maximumOverlap)
         val targetStart = max(0.0, mixEnd - totalOverlap)
         val earliestTransitionStart = max(0.0, mixEnd - maximumOverlap)
         transitionStart = alignedTransitionStart(
@@ -1093,6 +1150,8 @@ private fun smartDjTransition(
             incomingCueTime = finalIncomingCueTime,
             incomingPlaybackRate = incomingPlaybackRate,
         ),
+        outgoingBpm = currentBpm,
+        incomingBpm = alignTempoOctave(currentBpm, nextBpm),
         policyReasons = policy.reasons,
         reason = if (started) "smart-duration" else "before-smart-duration",
     )

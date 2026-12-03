@@ -24,6 +24,7 @@ import com.melora.music.playback.audio.DjMixTier
 import com.melora.music.playback.audio.TrackAnalyzerAudioProcessor
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -68,7 +69,10 @@ class DjEngine(
     @Volatile var delayType = DelayType.AUTO
 
     @Volatile
-    private var creativePref: Boolean = false
+    private var creativePref: Boolean = true
+
+    @Volatile
+    private var transitionFallbackBpm: Float = 0f
 
     var creativeEnabled: Boolean
         get() = creativePref && enabled
@@ -364,21 +368,27 @@ class DjEngine(
         outgoingMediaId: String?,
         incomingMediaId: String?,
         outgoingDurationMs: Long,
+        fallbackBpm: Float = 0f,
     ): DjMixPlan? {
         if (!enabled) {
             activePlan = null
+            activeStyle = TransitionStyle.TRANSPARENT
+            transitionFallbackBpm = 0f
             return null
         }
         val outgoing = analysisFor(outgoingMediaId)
         val incoming = analysisFor(incomingMediaId)
+        transitionFallbackBpm = fallbackBpm
         val plan = DjMixPlanner.plan(outgoing?.grid, incoming?.grid, outgoing?.key, incoming?.key)
         activePlan = plan
-        activeStyle = TransitionSelector.select(
+        activeStyle = TransitionSelector.selectBeatAdaptive(
             tier = plan.tier,
             outgoing = outgoing,
             incoming = incoming,
             outgoingDurationMs = outgoingDurationMs,
             creativeEnabled = creativeEnabled,
+            pitchShiftSemitones = plan.incomingPitchShiftSemitones,
+            fallbackBpm = fallbackBpm,
             recentStyles = recentStyles.toList(),
             transitionIndex = transitionIndex,
         )
@@ -399,6 +409,24 @@ class DjEngine(
         return plan
     }
 
+    /**
+     * Pitch ratio for the incoming track during creative beat mixes: prefers harmonic Camelot key
+     * transposition, and applies a tasteful +/-1 semitone shift for [TransitionStyle.PITCH_BLEND]
+     * that glides back to unity as the outgoing track clears.
+     */
+    fun incomingPitchRatio(incomingSpeedAdjustment: Double): Double {
+        if (!creativeEnabled) return 1.0
+        val harmonicShift = activePlan?.incomingPitchShiftSemitones ?: 0
+        if (harmonicShift != 0) {
+            return 2.0.pow(harmonicShift / 12.0).coerceIn(0.92, 1.09)
+        }
+        if (activeStyle == TransitionStyle.PITCH_BLEND) {
+            val creativeSemitones = if (incomingSpeedAdjustment <= 1.0) 1 else -1
+            return 2.0.pow(creativeSemitones / 12.0).coerceIn(0.92, 1.09)
+        }
+        return 1.0
+    }
+
     fun startTransitionEffects(outgoing: Player?, incoming: Player?, crossfadeMs: Long) {
         stopTailEffects(outgoing, incoming)
         if (!creativeEnabled || outgoing == null || incoming == null) return
@@ -406,7 +434,10 @@ class DjEngine(
         echoFrozen = false
         tapeStarted = false
         transitionDurationMs = crossfadeMs
-        transitionBeatMs = measuredBeatMs(outgoing) ?: FALLBACK_BEAT_MS
+        transitionBeatMs = measuredBeatMs(outgoing)
+            ?: measuredBeatMs(incoming)
+            ?: transitionFallbackBpm.takeIf { it > 0f }?.let { (60_000f / it).toLong().coerceIn(250L, 1_500L) }
+            ?: FALLBACK_BEAT_MS
         val resolvedReverb = if (reverbType == ReverbType.AUTO) {
             ReverbPrograms[(transitionIndex % ReverbPrograms.size).toInt()]
         } else reverbType
@@ -417,19 +448,35 @@ class DjEngine(
         // incoming stays dry so its downbeat or vocal lands clean.
         ambience[outgoing]?.reverbType = resolvedReverb
         delays[outgoing]?.let { echo ->
-            echo.delayType = if (activeStyle == TransitionStyle.ECHO_FREEZE && resolvedDelay == DelayType.SLAPBACK) {
+            val effectiveDelay = if (activeStyle == TransitionStyle.ECHO_FREEZE && resolvedDelay == DelayType.SLAPBACK) {
                 DelayType.FILTERED
             } else resolvedDelay
+            echo.delayType = effectiveDelay
             echo.frozen = false
             echo.clearTail()
-            echo.setDelayMs(
-                if (activeStyle != TransitionStyle.ECHO_FREEZE && resolvedDelay == DelayType.SLAPBACK) 110L
-                else transitionBeatMs / 2
-            )
+            echo.setDelayMs(musicalDelayMs(effectiveDelay, activeStyle, transitionBeatMs))
             if (activeStyle == TransitionStyle.ECHO_FREEZE) {
                 echo.freezeFeedback = 0.72f
-                echo.wetMix = 0.25f
+                echo.wetMix = 0.28f
             }
+        }
+    }
+
+    private fun musicalDelayMs(
+        program: DelayType,
+        style: TransitionStyle,
+        beatMs: Long,
+    ): Long {
+        if (style == TransitionStyle.ECHO_FREEZE) {
+            return (beatMs / 2L).coerceIn(120L, 750L)
+        }
+        return when (program) {
+            DelayType.PING_PONG, DelayType.STEREO, DelayType.AUTO ->
+                (beatMs * 3L / 4L).coerceIn(140L, 900L)
+            DelayType.TAPE, DelayType.FILTERED ->
+                (beatMs / 2L).coerceIn(120L, 750L)
+            DelayType.SLAPBACK ->
+                (beatMs / 4L).coerceIn(75L, 160L)
         }
     }
 
@@ -440,23 +487,42 @@ class DjEngine(
             return
         }
         val position = progress.coerceIn(0f, 1f)
-        if (activeStyle !in TailStyles) filters[outgoing]?.stereoWidth = 1f - 0.65f * position
-        // Only a ringing wash fades the dry here; every other style fades through player volume.
-        if (activeStyle in TailStyles) delays[outgoing]?.dryLevel = cos(position * (PI / 2)).toFloat()
-        filters[incoming]?.pan = orbitPan(position)
         val wash = (position / WASH_PEAK_AT).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
-        ambience[outgoing]?.wetMix = if (activeStyle == TransitionStyle.REVERB_BLOOM) wash * 0.5f else 0f
-        if (activeStyle == TransitionStyle.DELAY_BLEND) {
-            delays[outgoing]?.wetMix = wash * 0.45f
-        }
-        if (activeStyle == TransitionStyle.ECHO_FREEZE && !echoFrozen && position >= ECHO_FREEZE_AT) {
-            delays[outgoing]?.frozen = true
-            echoFrozen = true
-        }
-        if (activeStyle == TransitionStyle.TAPE_STOP && !tapeStarted && position >= TAPE_START_AT) {
-            val remaining = (transitionDurationMs * (1f - position)).toLong().coerceAtLeast(100L)
-            tails[outgoing]?.startTapeStop(minOf(remaining, (transitionBeatMs * TAPE_STOP_BEATS).toLong()))
-            tapeStarted = true
+        when (activeStyle) {
+            TransitionStyle.BASS_DROP -> {
+                filters[outgoing]?.stereoWidth = 1f - 0.55f * position
+                filters[incoming]?.stereoWidth = 0.72f + 0.28f * position
+                filters[incoming]?.pan = orbitPan(position) * 0.45f
+                ambience[outgoing]?.wetMix = 0f
+                delays[outgoing]?.wetMix = 0f
+            }
+            TransitionStyle.PITCH_BLEND -> {
+                filters[outgoing]?.stereoWidth = 1f - 0.45f * position
+                filters[incoming]?.pan = orbitPan(position) * 0.75f
+                ambience[outgoing]?.wetMix = wash * 0.34f
+            }
+            else -> {
+                if (activeStyle !in TailStyles) filters[outgoing]?.stereoWidth = 1f - 0.65f * position
+                // Only a ringing wash fades the dry here; every other style fades through player volume.
+                if (activeStyle in TailStyles) delays[outgoing]?.dryLevel = cos(position * (PI / 2)).toFloat()
+                filters[incoming]?.pan = orbitPan(position)
+                ambience[outgoing]?.wetMix = if (activeStyle == TransitionStyle.REVERB_BLOOM) wash * 0.5f else 0f
+                if (activeStyle == TransitionStyle.DELAY_BLEND) {
+                    delays[outgoing]?.wetMix = wash * 0.46f
+                }
+                if (activeStyle == TransitionStyle.ECHO_FREEZE) {
+                    delays[outgoing]?.wetMix = (position / ECHO_FREEZE_AT).coerceIn(0f, 1f) * 0.36f
+                    if (!echoFrozen && position >= ECHO_FREEZE_AT) {
+                        delays[outgoing]?.frozen = true
+                        echoFrozen = true
+                    }
+                }
+                if (activeStyle == TransitionStyle.TAPE_STOP && !tapeStarted && position >= TAPE_START_AT) {
+                    val remaining = (transitionDurationMs * (1f - position)).toLong().coerceAtLeast(100L)
+                    tails[outgoing]?.startTapeStop(minOf(remaining, (transitionBeatMs * TAPE_STOP_BEATS).toLong()))
+                    tapeStarted = true
+                }
+            }
         }
     }
 
@@ -472,7 +538,7 @@ class DjEngine(
     }
 
     private fun measuredBeatMs(player: Player): Long? = analysisFor(player.currentMediaItem?.mediaId)?.grid
-        ?.takeIf { it.bpm > 0f && it.confidence >= 0.2f }
+        ?.takeIf { it.bpm > 0f && it.confidence >= 0.15f }
         ?.beatMs?.toLong()?.coerceIn(250L, 1_500L)
 
     fun stopTailEffects(vararg players: Player?) {
@@ -583,8 +649,8 @@ class DjEngine(
 
         private const val TAPE_STOP_BEATS = 1.5f
 
-        private const val ECHO_FREEZE_AT = 0.6f
-        private const val WASH_PEAK_AT = 0.75f
+        private const val ECHO_FREEZE_AT = 0.66f
+        private const val WASH_PEAK_AT = 0.72f
         private const val ORBIT_TURNS = 1.5f
         private const val TAPE_START_AT = 0.82f
         private val ReverbPrograms = arrayOf(ReverbType.ROOM, ReverbType.PLATE, ReverbType.HALL)

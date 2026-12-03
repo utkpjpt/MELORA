@@ -107,6 +107,8 @@ private fun DjState.tierLabel(): String? {
         TransitionStyle.DELAY_BLEND -> "delay"
         TransitionStyle.ECHO_FREEZE -> "echo"
         TransitionStyle.TAPE_STOP -> "brake"
+        TransitionStyle.BASS_DROP -> "drop"
+        TransitionStyle.PITCH_BLEND -> "pitch"
         else -> null
     }
     return if (effect == null) base else "$base + $effect"

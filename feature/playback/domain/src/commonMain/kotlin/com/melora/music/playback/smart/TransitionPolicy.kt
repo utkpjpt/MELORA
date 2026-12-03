@@ -27,17 +27,17 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** Minimum confidence required before tempo matching or beat alignment. */
-const val MIN_BEATMATCH_CONFIDENCE = 0.35
+const val MIN_BEATMATCH_CONFIDENCE = 0.25
 
 /** Minimum confidence required for an adaptive crossfade. */
-const val MIN_DJ_CONFIDENCE = 0.2
+const val MIN_DJ_CONFIDENCE = 0.12
 
 /** One octave either side of a typical dance tempo; outside this the analysis is noise. */
 const val MIN_BPM = 40.0
 const val MAX_BPM = 220.0
 
 /** How far a tempo pairing may drift from unity and still be considered transparent to stretch. */
-const val MAX_STRETCH_DEVIATION = 0.08
+const val MAX_STRETCH_DEVIATION = 0.10
 
 /** Vocal-mask values at or above this threshold count as singing. */
 const val VOCAL_ACTIVE_THRESHOLD = 0.6

@@ -30,12 +30,12 @@ data class DjMixPlan(
 }
 
 object DjMixPlanner {
-    private const val MIN_CONFIDENCE_FOR_SMART = 0.20f
+    private const val MIN_CONFIDENCE_FOR_SMART = 0.15f
     private const val MIN_CONFIDENCE_FOR_FULL = 0.45f
 
     private const val MAX_FULL_STRETCH_PERCENT = 0.08f
 
-    private const val MAX_SMART_STRETCH_PERCENT = 0.08f
+    private const val MAX_SMART_STRETCH_PERCENT = 0.10f
 
     private val OCTAVE_FACTORS = floatArrayOf(0.5f, 1f, 2f)
 
@@ -63,16 +63,17 @@ object DjMixPlanner {
             }
         }
 
-        val harmonic = MusicalKey.compatible(outgoingKey, incomingKey)
+        val pitchShift = MusicalKey.matchingShift(outgoingKey, incomingKey)
+        val harmonic = pitchShift != 0 || MusicalKey.compatible(outgoingKey, incomingKey)
 
         return when {
             minConfidence >= MIN_CONFIDENCE_FOR_FULL &&
                 bestStretch <= MAX_FULL_STRETCH_PERCENT &&
                 harmonic ->
-                DjMixPlan(DjMixTier.FULL_DJ, bestSpeed)
+                DjMixPlan(DjMixTier.FULL_DJ, bestSpeed, pitchShift)
 
             bestStretch <= MAX_SMART_STRETCH_PERCENT ->
-                DjMixPlan(DjMixTier.SMART_CROSSFADE, bestSpeed)
+                DjMixPlan(DjMixTier.SMART_CROSSFADE, bestSpeed, pitchShift)
 
             else -> DjMixPlan(DjMixTier.PLAIN_CROSSFADE)
         }

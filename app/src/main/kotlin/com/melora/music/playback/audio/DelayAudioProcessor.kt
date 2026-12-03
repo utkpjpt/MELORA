@@ -59,6 +59,7 @@ class DelayAudioProcessor(
     private var appliedTailRevision = 0L
     private var processingBuffer = AudioProcessor.EMPTY_BUFFER
     private var outputBuffer = AudioProcessor.EMPTY_BUFFER
+    private var tailSilenceBuffer = AudioProcessor.EMPTY_BUFFER
     private var inputEnded = false
     private var tailFramesLeft = 0
 
@@ -193,7 +194,7 @@ class DelayAudioProcessor(
     }
 
     private fun updateDelay(program: DelayType) {
-        val ms = if (program == DelayType.SLAPBACK) delayMs.coerceIn(80L, 160L) else delayMs
+        val ms = if (program == DelayType.SLAPBACK) delayMs.coerceIn(75L, 160L) else delayMs
         val target = (sampleRate * ms / 1000L).toInt().coerceIn(1, ringFrames - 1)
         if (target == delayFrames) return
         previousDelayFrames = delayFrames
@@ -242,7 +243,7 @@ class DelayAudioProcessor(
         active = false
         retuneRemaining = 0
         if (ringFrames > 1) {
-            val ms = if (resolvedType() == DelayType.SLAPBACK) delayMs.coerceIn(80L, 160L) else delayMs
+            val ms = if (resolvedType() == DelayType.SLAPBACK) delayMs.coerceIn(75L, 160L) else delayMs
             delayFrames = (sampleRate * ms / 1000L).toInt().coerceIn(1, ringFrames - 1)
             previousDelayFrames = delayFrames
         }
@@ -253,11 +254,19 @@ class DelayAudioProcessor(
         tailFramesLeft = if (active && wetMix > 0f && sampleRate > 0) (sampleRate * TAIL_SECONDS).toInt() else 0
     }
 
-    /** Keeps the echoes ringing after the track's last sample by feeding the line silence. */
+    /** Keeps the echoes ringing after the track's last sample by feeding the line silence without heap allocations. */
     private fun renderTail() {
         val frames = minOf(tailFramesLeft, TAIL_CHUNK_FRAMES)
         tailFramesLeft -= frames
-        queueInput(ByteBuffer.allocate(frames * channelCount * Short.SIZE_BYTES).order(ByteOrder.nativeOrder()))
+        val bytes = frames * channelCount * Short.SIZE_BYTES
+        val silence = if (tailSilenceBuffer.capacity() < bytes) {
+            ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder()).also { tailSilenceBuffer = it }
+        } else {
+            tailSilenceBuffer
+        }
+        silence.position(0)
+        silence.limit(bytes)
+        queueInput(silence)
     }
 
     override fun getOutput(): ByteBuffer = outputBuffer.also { outputBuffer = AudioProcessor.EMPTY_BUFFER }
@@ -282,6 +291,7 @@ class DelayAudioProcessor(
         ring = FloatArray(0)
         ringFrames = 0
         processingBuffer = AudioProcessor.EMPTY_BUFFER
+        tailSilenceBuffer = AudioProcessor.EMPTY_BUFFER
         delayMs = initialDelayMs
         delayType = DelayType.AUTO
         wetMix = 0f

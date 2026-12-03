@@ -52,11 +52,12 @@ class DjAmbienceAudioProcessor : BaseAudioProcessor() {
     private var streamEnded = false
     private var frameDry = FloatArray(0)
     private var frameWet = FloatArray(0)
+    private var tailSilenceBuffer = AudioProcessor.EMPTY_BUFFER
     private var tailFramesLeft = 0
 
-    fun stop() {
+    fun stop(immediate: Boolean = false) {
         wetMix = 0f
-        clearRequested = true
+        if (immediate) clearRequested = true
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -98,10 +99,18 @@ class DjAmbienceAudioProcessor : BaseAudioProcessor() {
     override fun queueInput(inputBuffer: ByteBuffer) {
         val remaining = inputBuffer.remaining()
         if (remaining == 0 && streamEnded && tailFramesLeft > 0) {
-            // Keeps the reverb ringing after the last sample by feeding the tank silence.
+            // Keeps the reverb ringing after the last sample by feeding the tank silence without allocations.
             val frames = minOf(tailFramesLeft, TAIL_CHUNK_FRAMES)
             tailFramesLeft -= frames
-            queueInput(ByteBuffer.allocate(frames * channels * 2).order(ByteOrder.nativeOrder()))
+            val bytes = frames * channels * 2
+            val silence = if (tailSilenceBuffer.capacity() < bytes) {
+                ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder()).also { tailSilenceBuffer = it }
+            } else {
+                tailSilenceBuffer
+            }
+            silence.position(0)
+            silence.limit(bytes)
+            queueInput(silence)
             return
         }
         if (remaining == 0 || channels == 0) return
@@ -267,6 +276,7 @@ class DjAmbienceAudioProcessor : BaseAudioProcessor() {
         diffusionPositions = emptyArray()
         combDamping = emptyArray()
         highPassState = FloatArray(0)
+        tailSilenceBuffer = AudioProcessor.EMPTY_BUFFER
         hasTail = false
         clearRequested = false
         appliedType = null

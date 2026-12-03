@@ -93,10 +93,11 @@ class DjTailAudioProcessor : BaseAudioProcessor() {
             val fraction = readPosition - base
             val frameA = Math.floorMod(base, ringFrames)
             val frameB = (frameA + 1) % ringFrames
+            val taper = (tapeRate / 0.15).coerceIn(0.0, 1.0)
             for (channel in 0 until channels) {
                 val a = ring[frameA * channels + channel].toDouble()
                 val b = ring[frameB * channels + channel].toDouble()
-                val interpolated = a + (b - a) * fraction
+                val interpolated = (a + (b - a) * fraction) * taper
                 output.putShort(interpolated.coerceIn(MIN_SAMPLE, MAX_SAMPLE).toInt().toShort())
             }
             readPosition += tapeRate

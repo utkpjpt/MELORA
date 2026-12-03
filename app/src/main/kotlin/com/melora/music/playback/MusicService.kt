@@ -1025,7 +1025,7 @@ class MusicService :
                 enabled = enabled,
                 durationSeconds = seconds.coerceIn(1f, 12f),
                 autoMix = autoMix,
-                creative = autoMix && (prefs[CreativeTransitionsEnabledKey] ?: false),
+                creative = autoMix && (prefs[CreativeTransitionsEnabledKey] ?: true),
                 reverb = prefs[DjReverbTypeKey].toEnum(ReverbType.AUTO),
                 delay = prefs[DjDelayTypeKey].toEnum(DelayType.AUTO),
             )

@@ -22,14 +22,18 @@ import com.melora.music.playback.smart.TransitionTrackInfo
 import com.melora.music.playback.smart.planTransition
 import com.melora.music.playback.audio.DjMixTier
 import com.melora.music.playback.audio.DjFilterAudioProcessor
+import com.melora.music.playback.dj.TransitionStyle as DjTransitionStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.roundToLong
+import kotlin.math.sin
 
 @UnstableApi
 class CrossfadeController(
@@ -77,6 +81,7 @@ class CrossfadeController(
     private var incomingCueTimeMs: Long = 0L
 
     private var incomingPlaybackRate: Double = 1.0
+    private var incomingPitchRate: Double = 1.0
     private var lastTempoUpdateAt = 0L
 
     private val transitionFilters = object : TransitionFilters {
@@ -330,6 +335,7 @@ class CrossfadeController(
             smart = true,
             cueTimeMs = (plan.incomingCueTime * 1000).roundToLong(),
             playbackRate = plan.incomingPlaybackRate,
+            fallbackBpm = maxOf(plan.outgoingBpm, plan.incomingBpm),
             renderStyle = Render(
                 style = plan.transitionStyle,
                 bassSwap = plan.bassSwap,
@@ -418,6 +424,7 @@ class CrossfadeController(
         smart: Boolean,
         cueTimeMs: Long = 0L,
         playbackRate: Double = 1.0,
+        fallbackBpm: Double = 0.0,
         renderStyle: Render = Render(),
     ): Boolean {
         endTail()
@@ -433,6 +440,7 @@ class CrossfadeController(
             outgoingMediaId,
             incomingMediaId,
             out.duration.takeIf { it != C.TIME_UNSET } ?: 0L,
+            fallbackBpm = fallbackBpm.toFloat(),
         )
         fadeMs = fade
         fadeEndMs = endMs
@@ -440,7 +448,9 @@ class CrossfadeController(
         incomingCueTimeMs = cueTimeMs.coerceAtLeast(0L)
         val requestedRate = djPlan?.takeIf { it.tier != DjMixTier.PLAIN_CROSSFADE }
             ?.incomingSpeedAdjustment?.toDouble() ?: playbackRate
-        incomingPlaybackRate = requestedRate.takeIf { it.isFinite() && it in 0.94..1.06 } ?: 1.0
+        incomingPlaybackRate = requestedRate.takeIf { it.isFinite() && it in 0.90..1.10 } ?: 1.0
+        val requestedPitch = djEngine?.incomingPitchRatio(incomingPlaybackRate) ?: 1.0
+        incomingPitchRate = requestedPitch.takeIf { it.isFinite() && it in 0.92..1.09 } ?: 1.0
         lastTempoUpdateAt = 0L
         render = renderStyle
         armDeadline = SystemClock.elapsedRealtime() + ARM_TIMEOUT_MS
@@ -454,15 +464,18 @@ class CrossfadeController(
         Log.d(
             TAG,
             "arm ${if (smart) "smart" else "standard"} fade=${fade}ms end=${endMs}ms " +
-                "cue=${incomingCueTimeMs}ms rate=$incomingPlaybackRate at=${out.currentPosition}ms " +
-                "style=${render.style} bassSwap=${render.bassSwap}@${render.bassSwapFraction} " +
-                "sweep=${render.filterSweep}",
+                "cue=${incomingCueTimeMs}ms rate=$incomingPlaybackRate pitch=$incomingPitchRate " +
+                "at=${out.currentPosition}ms style=${render.style}/${djEngine?.activeStyle} " +
+                "bassSwap=${render.bassSwap}@${render.bassSwapFraction} sweep=${render.filterSweep}",
         )
 
         into.skipSilenceEnabled = out.skipSilenceEnabled
         into.repeatMode = out.repeatMode
         into.shuffleModeEnabled = out.shuffleModeEnabled
-        into.playbackParameters = PlaybackParameters((AppSettings.playbackSpeed.value * incomingPlaybackRate).toFloat(), 1f)
+        into.playbackParameters = PlaybackParameters(
+            (AppSettings.playbackSpeed.value * incomingPlaybackRate).toFloat(),
+            incomingPitchRate.toFloat(),
+        )
         into.volume = 0f
         into.setMediaItems(items, nextIndex, incomingCueTimeMs)
         into.playWhenReady = false
@@ -558,15 +571,22 @@ class CrossfadeController(
     }
 
     private fun recoverTempo(player: ExoPlayer, progress: Float) {
-        if (incomingPlaybackRate == 1.0 || progress < TEMPO_RECOVERY_FROM || !player.isPlaying) return
+        if ((incomingPlaybackRate == 1.0 && incomingPitchRate == 1.0) ||
+            progress < TEMPO_RECOVERY_FROM || !player.isPlaying
+        ) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastTempoUpdateAt < TEMPO_UPDATE_MS && progress < 1f) return
         val recovery = ((progress - TEMPO_RECOVERY_FROM) / (1f - TEMPO_RECOVERY_FROM)).coerceIn(0f, 1f)
-        val correction = incomingPlaybackRate + (1.0 - incomingPlaybackRate) * recovery
-        val speed = (AppSettings.playbackSpeed.value * correction).toFloat()
+        val speedCorrection = incomingPlaybackRate + (1.0 - incomingPlaybackRate) * recovery
+        val pitchCorrection = incomingPitchRate + (1.0 - incomingPitchRate) * recovery
+        val speed = (AppSettings.playbackSpeed.value * speedCorrection).toFloat()
+        val pitch = pitchCorrection.toFloat()
         val current = player.playbackParameters
-        if (abs(current.speed - speed) >= MIN_TEMPO_CHANGE || current.pitch != 1f) {
-            player.playbackParameters = PlaybackParameters(speed, 1f)
+        if (abs(current.speed - speed) >= MIN_TEMPO_CHANGE ||
+            abs(current.pitch - pitch) >= MIN_TEMPO_CHANGE ||
+            (progress >= 1f && (abs(current.speed - speed) > 0.0005f || abs(current.pitch - 1f) > 0.0005f))
+        ) {
+            player.playbackParameters = PlaybackParameters(speed, pitch)
         }
         lastTempoUpdateAt = now
     }
@@ -634,6 +654,7 @@ class CrossfadeController(
         queuedItemCount = 0
         incomingCueTimeMs = 0L
         incomingPlaybackRate = 1.0
+        incomingPitchRate = 1.0
         djEngine?.clearActivePlan()
         phase = Phase.IDLE
     }
@@ -661,12 +682,14 @@ class CrossfadeController(
     }
 
     private fun rideFilters(progress: Float) {
-        when (render.style) {
-            TransitionStyle.DJ_FILTER -> rideFilterSweep(progress)
-            TransitionStyle.DJ_BLEND ->
+        when {
+            djEngine?.activeStyle == DjTransitionStyle.BASS_DROP && render.style != TransitionStyle.GAPLESS ->
+                rideBassSwap(progress)
+            render.style == TransitionStyle.DJ_FILTER -> rideFilterSweep(progress)
+            render.style == TransitionStyle.DJ_BLEND ->
                 if (render.bassSwap) rideBassSwap(progress) else rideVocalSeparation(progress)
-            TransitionStyle.GAPLESS -> transitionFilters.open()
-            TransitionStyle.EQUAL_POWER ->
+            render.style == TransitionStyle.GAPLESS -> transitionFilters.open()
+            render.style == TransitionStyle.EQUAL_POWER ->
                 if (djEngine?.activePlan?.tier == DjMixTier.FULL_DJ) rideBassSwap(progress) else rideVocalSeparation(progress)
         }
     }
@@ -746,12 +769,26 @@ class CrossfadeController(
         render.style == TransitionStyle.DJ_BLEND ||
             render.style == TransitionStyle.DJ_FILTER ||
             incomingCueTimeMs > 0L ||
-            incomingPlaybackRate != 1.0
+            incomingPlaybackRate != 1.0 ||
+            incomingPitchRate != 1.0 ||
+            djEngine?.activeStyle.let { it != null && it != DjTransitionStyle.TRANSPARENT }
         )
 
-    private fun riseGain(progress: Float): Float = CrossfadeEnvelope.incomingGain(progress)
+    private fun riseGain(progress: Float): Float {
+        val clamped = progress.coerceIn(0f, 1f)
+        if (!isRealMix()) return CrossfadeEnvelope.incomingGain(clamped)
+        // Groove-focused DJ entry: bring highs/rhythm in quickly while bass-swap controls the lows.
+        val exponent = if (djEngine?.activeStyle == DjTransitionStyle.BASS_DROP) 0.55 else 0.62
+        return sin(clamped.toDouble().pow(exponent) * (PI / 2.0)).toFloat().coerceIn(0f, 1f)
+    }
 
-    private fun fallGain(progress: Float): Float = CrossfadeEnvelope.outgoingGain(progress)
+    private fun fallGain(progress: Float): Float {
+        val clamped = progress.coerceIn(0f, 1f)
+        if (!isRealMix()) return CrossfadeEnvelope.outgoingGain(clamped)
+        // Hold groove energy cleanly until the bass swap, then release smoothly on beat.
+        val exponent = if (djEngine?.activeStyle == DjTransitionStyle.BASS_DROP) 1.55 else 1.35
+        return cos(clamped.toDouble().pow(exponent) * (PI / 2.0)).toFloat().coerceIn(0f, 1f)
+    }
 
     private companion object {
         const val TAG = "MeloraCrossfade"
@@ -760,7 +797,7 @@ class CrossfadeController(
 
         const val BAIL_MS = 120L
 
-        const val TAIL_RING_MS = 8_000L
+        const val TAIL_RING_MS = 4_500L
 
         const val ARM_LEAD_MS = 10_000L
 
