@@ -271,7 +271,6 @@ fun getAllSearchableSettings(): List<SearchableSetting> {
         SearchableSetting(stringResource(R.string.song_transitions), null, "Playback & audio", "settings/player"),
         SearchableSetting(stringResource(R.string.remember_shuffle_and_repeat), null, "Playback & audio", "settings/player"),
         SearchableSetting(stringResource(R.string.ask_before_replacing_queue), null, "Playback & audio", "settings/player"),
-        SearchableSetting(stringResource(R.string.save_downloads_to_music), null, "Playback & audio", "settings/player"),
         SearchableSetting(stringResource(R.string.scan_local_files), null, "Playback & audio", "settings/player"),
         SearchableSetting(stringResource(R.string.jiosaavn_settings), null, "Playback & audio", "settings/player/advanced"),
         SearchableSetting(stringResource(R.string.show_video_switch), null, "Playback & audio", "settings/player/advanced"),

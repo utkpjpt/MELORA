@@ -73,15 +73,23 @@ val androidAppDependenciesModule = module {
     single<SimpleCache>(named("playerCache")) {
         val context: Context = androidContext()
         val cacheSize = context.dataStore[MaxSongCacheSizeKey] ?: 1024
+        val dir = context.filesDir.resolve("exoplayer").apply {
+            mkdirs()
+            java.io.File(this, ".nomedia").apply { if (!exists()) runCatching { createNewFile() } }
+        }
         SimpleCache(
-            context.filesDir.resolve("exoplayer"),
+            dir,
             if (cacheSize == -1) NoOpCacheEvictor() else LeastRecentlyUsedCacheEvictor(cacheSize * 1024 * 1024L),
             get(),
         )
     }
     single<SimpleCache>(named("downloadCache")) {
         val context: Context = androidContext()
-        SimpleCache(context.filesDir.resolve("download"), NoOpCacheEvictor(), get())
+        val dir = context.filesDir.resolve("download").apply {
+            mkdirs()
+            java.io.File(this, ".nomedia").apply { if (!exists()) runCatching { createNewFile() } }
+        }
+        SimpleCache(dir, NoOpCacheEvictor(), get())
     }
     single<NetworkServerStore> { EncryptedNetworkServerStore(androidContext()) }
     single { NetworkMusicRepository(get()) }

@@ -615,7 +615,12 @@ class CrossfadeController(
         if (handedOff) {
             incoming?.let {
                 it.volume = 1f
-                it.playbackParameters = PlaybackParameters(AppSettings.playbackSpeed.value, 1f)
+                val targetSpeed = AppSettings.playbackSpeed.value
+                if (kotlin.math.abs(it.playbackParameters.speed - targetSpeed) > 0.0005f ||
+                    it.playbackParameters.pitch != 1f
+                ) {
+                    it.playbackParameters = PlaybackParameters(targetSpeed, 1f)
+                }
             }
             outgoing?.let { if (ringing) ringOut(it) else retire(it) }
         } else {
@@ -757,7 +762,7 @@ class CrossfadeController(
 
         const val TAIL_RING_MS = 8_000L
 
-        const val ARM_LEAD_MS = 4_000L
+        const val ARM_LEAD_MS = 10_000L
 
         val MEASURED_ENOUGH_TO_ENTER_ON = setOf(
             TrackAnalysisState.ANALYSED,
@@ -803,8 +808,8 @@ class CrossfadeController(
         const val IDLE_STEP_MS = 250L
         const val DISABLED_STEP_MS = 2_000L
         const val TEMPO_RECOVERY_FROM = 0.8f
-        const val TEMPO_UPDATE_MS = 100L
-        const val MIN_TEMPO_CHANGE = 0.001f
+        const val TEMPO_UPDATE_MS = 200L
+        const val MIN_TEMPO_CHANGE = 0.004f
 
         const val ARM_STEP_MS = 40L
         const val FADE_STEP_MS = 30L

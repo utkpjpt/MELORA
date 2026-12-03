@@ -973,7 +973,7 @@ private fun smartDjTransition(
     val nextBpm = nextAnalysis.bpm.orZero()
     val handoffBpm = if (currentBpm > 0) currentBpm else nextBpm
     val sameBeatBlend = currentBpm > 0 && nextBpm > 0 &&
-        abs(1 - normalizedTempoRatio(currentBpm, nextBpm)) <= 0.05 &&
+        abs(1 - normalizedTempoRatio(currentBpm, nextBpm)) <= 0.08 &&
         (analysis.beatConfidence.orZero() >= 0.2 || nextAnalysis.beatConfidence.orZero() >= 0.2)
     val outgoingArrangementOverlap =
         if (sameBeatBlend && mixOutAnchor.type == "content_end") {

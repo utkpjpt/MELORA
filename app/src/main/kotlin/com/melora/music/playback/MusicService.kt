@@ -689,6 +689,10 @@ class MusicService :
         AudioCache.init(playerCache, downloadCache)
         AudioCache.prefetchHead = streamResolver::prefetchAnalysisHead
         AudioCache.analyzerUpstream = audioSourceBuilder.youtubeUpstreamFactory()
+        AudioCache.alternateCacheKeyFor = { id -> downloadKey(id).takeIf { it != id } }
+        AudioCache.isDownloadCompleted = { id ->
+            downloadUtil.downloads.value[id]?.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED
+        }
 
         trackAnalyzer = TrackAnalyzer(this, AudioCache)
         djEngine.smartGrid = { id ->
@@ -701,13 +705,16 @@ class MusicService :
             active = { player },
             standby = { sparePlayer ?: createExoPlayer(PlayerRole.STANDBY).also { sparePlayer = it } },
             onHandoff = ::adoptPlayer,
-            analysisFor = { trackAnalyzer?.analysisFor(it.mediaId) ?: TrackAnalysis() },
+            analysisFor = { mediaItem ->
+                val stored = trackAnalyzer?.analysisFor(mediaItem.mediaId)
+                if (stored != null && stored.isUsable) {
+                    stored
+                } else {
+                    realtimeTrackAnalysisFallback(mediaItem) ?: (stored ?: TrackAnalysis())
+                }
+            },
             requestAnalysis = { mediaItem, durationMs ->
-                // Device files are analysed in place; streamed songs look up the cache by the `v` parameter.
-                val id = mediaItem.mediaId
-                val uri = if (id.startsWith("content://") || id.startsWith("file://")) id.toUri()
-                else "https://music.youtube.com/watch?v=$id".toUri()
-                trackAnalyzer?.request(mediaItem.mediaId, uri, durationMs / 1000.0)
+                trackAnalyzer?.request(mediaItem.mediaId, analysisUriFor(mediaItem), durationMs / 1000.0)
             },
             djEngine = djEngine,
             warmUpcoming = streamResolver::prefetchUpcoming,
@@ -969,7 +976,8 @@ class MusicService :
                 .distinctUntilChanged(),
         ) { format, normalizeAudio ->
             format to normalizeAudio
-        }.collectLatest(scope) {
+        }.collectLatest(scope) { (_, normalizeAudio) ->
+            cachedNormalizeAudio = normalizeAudio
             audioEffects.setupLoudnessEnhancer()
         }
 
@@ -1017,7 +1025,7 @@ class MusicService :
                 enabled = enabled,
                 durationSeconds = seconds.coerceIn(1f, 12f),
                 autoMix = autoMix,
-                creative = autoMix && (prefs[CreativeTransitionsEnabledKey] ?: true),
+                creative = autoMix && (prefs[CreativeTransitionsEnabledKey] ?: false),
                 reverb = prefs[DjReverbTypeKey].toEnum(ReverbType.AUTO),
                 delay = prefs[DjDelayTypeKey].toEnum(DelayType.AUTO),
             )
@@ -1350,7 +1358,7 @@ class MusicService :
                     .setBufferDurationsMs(
                         50_000,   // Min buffer: 50s
                         50_000,   // Max buffer: 50s
-                        750,      // Buffer for playback: 750ms — start audio as soon as we have it
+                        1_200,    // Buffer for playback: 1.2s — prevents unrendered gap on cued standby/track change
                         2_000     // Buffer for playback after re-buffer: 2s
                     )
                     .build()
@@ -2410,6 +2418,11 @@ class MusicService :
         }
 
         fun setupLoudnessEnhancer() {
+            if (!cachedNormalizeAudio) {
+                if (loudnessEnhancer != null) releaseLoudnessEnhancer()
+                return
+            }
+
             val audioSessionId = player.audioSessionId
 
             if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId <= 0) {
@@ -2530,6 +2543,91 @@ class MusicService :
     @Volatile private var cachedAutoLoadMore = true
     @Volatile private var cachedDisableLoadMoreWhenRepeatAll = false
     @Volatile private var cachedPersistentQueue = true
+    @Volatile private var cachedNormalizeAudio = false
+
+    private fun realtimeTrackAnalysisFallback(mediaItem: MediaItem): TrackAnalysis? {
+        val id = mediaItem.mediaId
+        if (id.isBlank()) return null
+        val measured = djEngine.analysisFor(id) ?: return null
+        val grid = measured.grid
+        if (grid.bpm <= 0f || grid.confidence < 0.2f) return null
+        val durationSec = (mediaItem.mediaMetadata.durationMs ?: player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L) / 1000.0
+        val beatIntervalSec = 60.0 / grid.bpm.toDouble()
+        val firstBeatSec = (grid.anchorBeatMs / 1000.0).coerceAtLeast(0.0)
+        val barSec = beatIntervalSec * 4.0
+        val limitSec = if (durationSec > 0.0) durationSec else firstBeatSec + barSec * 64.0
+        val downbeats = buildList {
+            if (barSec > 0.0) {
+                var t = firstBeatSec
+                var count = 0
+                while (t <= limitSec && count < 256) {
+                    add(t)
+                    t += barSec
+                    count++
+                }
+            }
+        }
+        val keyString = measured.key?.takeIf { it.confidence >= 0.25f }?.let { mk ->
+            val pitchNames = arrayOf("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B")
+            val pitch = pitchNames[mk.pitchClass.mod(12)]
+            val mode = if (mk.isMinor) "minor" else "major"
+            "$pitch $mode"
+        }.orEmpty()
+        return TrackAnalysis(
+            status = TrackAnalysis.STATUS_READY,
+            trackId = id,
+            duration = durationSec,
+            bpm = grid.bpm.toDouble(),
+            beatInterval = beatIntervalSec,
+            beatConfidence = grid.confidence.toDouble(),
+            downbeats = downbeats,
+            firstBeat = firstBeatSec,
+            key = keyString,
+            keyConfidence = measured.key?.confidence?.toDouble() ?: 0.0,
+        )
+    }
+
+    private fun analysisUriFor(mediaItem: MediaItem): Uri {
+        val localUri = mediaItem.localConfiguration?.uri?.takeIf {
+            it.scheme == "content" || it.scheme == "file"
+        }
+        if (localUri != null) return localUri
+        val id = mediaItem.mediaId
+        return when {
+            id.startsWith("content://") || id.startsWith("file://") -> id.toUri()
+            id.startsWith("/") -> Uri.fromFile(java.io.File(id))
+            else -> "https://music.youtube.com/watch?v=$id".toUri()
+        }
+    }
+
+    private fun isOfflineCachedForAnalysis(mediaId: String): Boolean {
+        if (mediaId.isBlank()) return false
+        if (isDirectMediaSource(mediaId)) return true
+        val dlKey = downloadKey(mediaId)
+        if (downloadCache.isCached(dlKey, 0, 1)) return true
+        return playerCache.keys.any { key ->
+            (key == mediaId || key.startsWith("$mediaId#")) && playerCache.isCached(key, 0, 1)
+        }
+    }
+
+    private fun preAnalyzeCurrentAndNext(currentItem: MediaItem?) {
+        val analyzer = trackAnalyzer ?: return
+        if (!djEngine.enabled) return
+        currentItem?.let { item ->
+            if (!analyzer.isAnalysed(item.mediaId) && isOfflineCachedForAnalysis(item.mediaId)) {
+                val durMs = (item.mediaMetadata.durationMs ?: player.duration).takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L
+                analyzer.request(item.mediaId, analysisUriFor(item), durMs / 1000.0)
+            }
+        }
+        val nextIndex = player.nextMediaItemIndex
+        if (nextIndex != C.INDEX_UNSET && nextIndex in 0 until player.mediaItemCount) {
+            val nextItem = player.getMediaItemAt(nextIndex)
+            if (!analyzer.isAnalysed(nextItem.mediaId) && isOfflineCachedForAnalysis(nextItem.mediaId)) {
+                val durMs = (nextItem.mediaMetadata.durationMs ?: 0L).takeIf { it > 0 } ?: 0L
+                analyzer.request(nextItem.mediaId, analysisUriFor(nextItem), durMs / 1000.0)
+            }
+        }
+    }
 
     override fun onMediaItemTransition(
         mediaItem: MediaItem?,
@@ -2579,6 +2677,7 @@ class MusicService :
             watchdog.resetForNewTrack()
         }
         djEngine.onTrackChanged(player, mediaItem?.mediaId)
+        preAnalyzeCurrentAndNext(mediaItem)
 
         lastPlaybackSpeed = -1.0f // force update song
 
@@ -4185,6 +4284,9 @@ class MusicService :
         }
 
         sleepTimer.notifySongTransition()
+        audioEffects.releaseLoudnessEnhancer()
+        audioEffects.setupLoudnessEnhancer()
+        preAnalyzeCurrentAndNext(player.currentMediaItem)
         if (player.isPlaying) audioResources.acquireWifiLock()
     }
 

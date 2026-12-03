@@ -102,7 +102,9 @@ fun AiDjSetScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     com.melora.music.ui.component.PlaylistIdentity(
                         title = result.playlistName,
-                        artwork = seedSong?.thumbnailUrl,
+                        artwork = seedSong?.thumbnailUrl
+                            ?: result.songsById.values.firstOrNull()?.thumbnail
+                            ?: result.localSongsById.values.firstOrNull()?.thumbnailUrl,
                         subtitle = stringResource(R.string.ai_dj_mix_song_count, result.orderedTitles.size),
                     )
                     com.melora.music.ui.component.PlaylistPlaybackActions(

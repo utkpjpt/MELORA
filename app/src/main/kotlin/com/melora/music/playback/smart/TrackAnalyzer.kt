@@ -52,7 +52,9 @@ class TrackAnalyzer(context: Context, private val cache: AudioCache) {
      */
     private fun deferred(refine: Boolean): Boolean {
         val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else 0
-        return if (refine) power.isPowerSaveMode || thermal >= android.os.PowerManager.THERMAL_STATUS_MODERATE
+        // Only defer offline/background analysis under genuine thermal throttling;
+        // do not disable offline tempo mixing simply because Battery Saver is enabled.
+        return if (refine) thermal >= android.os.PowerManager.THERMAL_STATUS_MODERATE
         else thermal >= android.os.PowerManager.THERMAL_STATUS_SEVERE
     }
 
@@ -502,7 +504,9 @@ class TrackAnalyzer(context: Context, private val cache: AudioCache) {
     }
 
     /** A song file on the device is read in place; there is no cache copy to wait for. */
-    private fun isDeviceFile(uri: Uri): Boolean = uri.scheme == "content" || uri.scheme == "file"
+    private fun isDeviceFile(uri: Uri): Boolean =
+        uri.scheme == "content" || uri.scheme == "file" ||
+            (uri.scheme == null && uri.path?.startsWith("/") == true)
 
     private fun deviceRendition(trackId: String) = AudioCache.Rendition(key = "device:$trackId", isComplete = true, cachedPrefix = 0L)
 

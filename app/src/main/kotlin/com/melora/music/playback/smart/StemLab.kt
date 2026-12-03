@@ -86,30 +86,13 @@ object StemLab {
         }
     }
 
-    /** Copies [files] into the shared Music folder; returns where a file manager will find them. */
+    /** Keeps separated stems inside app-private storage so MediaStore/Gallery never indexes them. */
     private fun publish(context: Context, folder: String, files: List<File>): String {
-        val relative = "${Environment.DIRECTORY_MUSIC}/Melora Stem Lab/$folder"
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            // Without scoped storage the shared folder needs a permission this debug tool does not ask for.
-            val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "Melora Stem Lab/$folder").apply { mkdirs() }
-            files.forEach { it.copyTo(File(dir, it.name), overwrite = true) }
-            return dir.absolutePath
-        }
-        val resolver = context.contentResolver
-        val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        for (file in files) {
-            val values = ContentValues().apply {
-                put(MediaStore.Audio.Media.DISPLAY_NAME, file.name)
-                put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
-                put(MediaStore.Audio.Media.RELATIVE_PATH, relative)
-                put(MediaStore.Audio.Media.TITLE, "$folder · ${file.nameWithoutExtension}")
-                put(MediaStore.Audio.Media.IS_PENDING, 1)
-            }
-            val item = resolver.insert(collection, values) ?: error("MediaStore refused ${file.name}")
-            resolver.openOutputStream(item)?.use { out -> file.inputStream().use { it.copyTo(out) } }
-                ?: error("Couldn't write ${file.name}")
-            resolver.update(item, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
-        }
-        return relative
+        val root = File(context.filesDir, "stem_lab").apply { mkdirs() }
+        val noMedia = File(root, ".nomedia")
+        if (!noMedia.exists()) runCatching { noMedia.createNewFile() }
+        val dir = File(root, folder).apply { mkdirs() }
+        files.forEach { it.copyTo(File(dir, it.name), overwrite = true) }
+        return dir.absolutePath
     }
 }

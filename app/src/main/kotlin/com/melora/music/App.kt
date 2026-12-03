@@ -382,7 +382,10 @@ class App : Application(), SingletonImageLoader.Factory {
                     DiskCache.Builder()
                         // Keep artwork in filesDir: Android can clear cacheDir under storage pressure,
                         // including downloaded thumbnails. Coil still enforces the configured size cap.
-                        .directory(filesDir.resolve("coil"))
+                        .directory(filesDir.resolve("coil").apply {
+                            mkdirs()
+                            java.io.File(this, ".nomedia").apply { if (!exists()) runCatching { createNewFile() } }
+                        })
                         .maxSizeBytes(cacheSize * 1024 * 1024L)
                         .build()
                 }

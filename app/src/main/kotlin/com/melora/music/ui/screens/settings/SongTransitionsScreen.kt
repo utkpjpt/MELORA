@@ -74,7 +74,7 @@ fun SongTransitionsScreen(navController: NavController) {
     val (enabled, onEnabledChange) = rememberPreference(CrossfadeEnabledKey, defaultValue = true)
     val (autoMix, onAutoMixChange) = rememberPreference(AutoDjMixingEnabledKey, defaultValue = true)
     val (duration, onDurationChange) = rememberPreference(CrossfadeDurationKey, defaultValue = 5f)
-    val (creative, onCreativeChange) = rememberPreference(CreativeTransitionsEnabledKey, defaultValue = true)
+    val (creative, onCreativeChange) = rememberPreference(CreativeTransitionsEnabledKey, defaultValue = false)
     val (bitPerfect) = rememberPreference(BitPerfectKey, false)
     val (reverb, onReverbChange) = rememberEnumPreference(DjReverbTypeKey, ReverbType.AUTO)
     val (delay, onDelayChange) = rememberEnumPreference(DjDelayTypeKey, DelayType.AUTO)

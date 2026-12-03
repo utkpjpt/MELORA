@@ -49,6 +49,9 @@ class DelayAudioProcessor(
     private var envelopeAttack = 0f
     private var envelopeRelease = 0f
     private var envelope = 0f
+    private var currentMix = 0f
+    private var currentDryLevel = 1f
+    private var mixStep = 0f
     private val lowpassState = FloatArray(2)
     private val highpassInput = FloatArray(2)
     private val highpassState = FloatArray(2)
@@ -75,6 +78,7 @@ class DelayAudioProcessor(
             retuneFrames = (sampleRate * RETUNE_SECONDS).toInt().coerceAtLeast(1)
             envelopeAttack = (1.0 - exp(-1.0 / (sampleRate * 0.012))).toFloat()
             envelopeRelease = (1.0 - exp(-1.0 / (sampleRate * 0.18))).toFloat()
+            mixStep = (1.0 - exp(-1.0 / (sampleRate * 0.035))).toFloat()
             configureProgram(resolvedType())
         } else {
             ring = FloatArray(0)
@@ -107,7 +111,7 @@ class DelayAudioProcessor(
         }
         val mix = wetMix.takeIf(Float::isFinite)?.coerceIn(0f, MAX_WET_MIX) ?: 0f
         val freeze = frozen
-        if (sampleRate <= 0 || channelCount <= 0 || (mix == 0f && !freeze)) {
+        if (sampleRate <= 0 || channelCount <= 0 || (mix == 0f && !freeze && currentMix < 0.0005f)) {
             if (active) resetAudioState()
             outputBuffer = inputBuffer.slice().order(ByteOrder.nativeOrder())
             inputBuffer.position(inputBuffer.limit())
@@ -124,10 +128,13 @@ class DelayAudioProcessor(
         val normalFeedback = if (program == DelayType.SLAPBACK) 0f else
             feedback.takeIf(Float::isFinite)?.coerceIn(0f, MAX_FEEDBACK) ?: 0f
         val tailFeedback = freezeFeedback.takeIf(Float::isFinite)?.coerceIn(0f, MAX_FEEDBACK) ?: 0f
-        val dryGain = 1f - mix * 0.25f
-        val level = dryLevel.takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1f
+        val targetDryLevel = if (freeze) 0f else (dryLevel.takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1f)
 
         repeat(frameCount) {
+            currentMix += (mix - currentMix) * mixStep
+            currentDryLevel += (targetDryLevel - currentDryLevel) * mixStep
+            val dryGain = 1f - currentMix * 0.25f
+            val level = currentDryLevel
             val left = inputBuffer.short / PCM_SCALE * level
             val right = if (channelCount == 2) inputBuffer.short / PCM_SCALE * level else left
             val peak = max(abs(left), abs(right))
@@ -147,18 +154,18 @@ class DelayAudioProcessor(
                 val filtered = filterFeedback(delayed, channel, program)
                 val gain = if (freeze) tailFeedback else normalFeedback
                 val dry = if (channel == 0) left else right
-                var fed = (if (freeze) 0f else dry) + filtered * gain
+                var fed = dry + filtered * gain
                 if (program == DelayType.TAPE) fed = tapeSaturate(fed)
                 ring[writeFrame * channelCount + channel] = fed.coerceIn(-1.5f, 1.5f)
-                val wet = if (freeze) filtered * tailFeedback else filtered * mix * duck
+                val wet = if (freeze) filtered * tailFeedback else filtered * currentMix * duck
                 if (channel == 0) wetLeft = wet else wetRight = wet
-                if (channelCount == 1) out.putShort(toPcm((if (freeze) 0f else dry * dryGain) + wet))
+                if (channelCount == 1) out.putShort(toPcm(dry * dryGain + wet))
             }
             if (channelCount == 2) {
                 val wetMid = (wetLeft + wetRight) * 0.5f
                 val wetSide = (wetLeft - wetRight) * 0.5f * WET_WIDTH
-                out.putShort(toPcm((if (freeze) 0f else left * dryGain) + wetMid + wetSide))
-                out.putShort(toPcm((if (freeze) 0f else right * dryGain) + wetMid - wetSide))
+                out.putShort(toPcm(left * dryGain + wetMid + wetSide))
+                out.putShort(toPcm(right * dryGain + wetMid - wetSide))
             }
             if (++writeFrame == ringFrames) writeFrame = 0
             if (retuneRemaining > 0) retuneRemaining--
@@ -229,6 +236,8 @@ class DelayAudioProcessor(
         highpassInput.fill(0f)
         highpassState.fill(0f)
         envelope = 0f
+        currentMix = 0f
+        currentDryLevel = 1f
         writeFrame = 0
         active = false
         retuneRemaining = 0

@@ -55,11 +55,12 @@ class DjFilterAudioProcessor : BaseAudioProcessor() {
     }
 
     fun open() {
+        // Glide targets back to flat instead of snapping filter delay lines mid-buffer,
+        // avoiding a click/crack when a beat mix completes or bails out.
         lowPassHz = OPEN_LOW_PASS_HZ
         highPassHz = OPEN_HIGH_PASS_HZ
         stereoWidth = 1f
         pan = 0f
-        snapToTargets()
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {

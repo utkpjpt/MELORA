@@ -41,10 +41,70 @@ fun BoxScope.HideOnScrollFAB(
     @DrawableRes icon: Int,
     onClick: () -> Unit,
     onRecognitionClick: (() -> Unit)? = null,
+    onAiDjMixClick: (() -> Unit)? = null,
     hazeState: HazeState? = null,
 ) {
-    AnimatedVisibility(
+    FloatingActionButtonsStack(
         visible = visible && lazyListState.isScrollingUp(),
+        icon = icon,
+        onClick = onClick,
+        onRecognitionClick = onRecognitionClick,
+        onAiDjMixClick = onAiDjMixClick,
+        hazeState = hazeState,
+    )
+}
+
+@Composable
+fun BoxScope.HideOnScrollFAB(
+    visible: Boolean = true,
+    lazyListState: LazyGridState,
+    @DrawableRes icon: Int,
+    onClick: () -> Unit,
+    onRecognitionClick: (() -> Unit)? = null,
+    onAiDjMixClick: (() -> Unit)? = null,
+    hazeState: HazeState? = null,
+) {
+    FloatingActionButtonsStack(
+        visible = visible && lazyListState.isScrollingUp(),
+        icon = icon,
+        onClick = onClick,
+        onRecognitionClick = onRecognitionClick,
+        onAiDjMixClick = onAiDjMixClick,
+        hazeState = hazeState,
+    )
+}
+
+@Composable
+fun BoxScope.HideOnScrollFAB(
+    visible: Boolean = true,
+    scrollState: ScrollState,
+    @DrawableRes icon: Int,
+    onClick: () -> Unit,
+    onRecognitionClick: (() -> Unit)? = null,
+    onAiDjMixClick: (() -> Unit)? = null,
+    hazeState: HazeState? = null,
+) {
+    FloatingActionButtonsStack(
+        visible = visible && scrollState.isScrollingUp(),
+        icon = icon,
+        onClick = onClick,
+        onRecognitionClick = onRecognitionClick,
+        onAiDjMixClick = onAiDjMixClick,
+        hazeState = hazeState,
+    )
+}
+
+@Composable
+private fun BoxScope.FloatingActionButtonsStack(
+    visible: Boolean,
+    @DrawableRes icon: Int,
+    onClick: () -> Unit,
+    onRecognitionClick: (() -> Unit)?,
+    onAiDjMixClick: (() -> Unit)?,
+    hazeState: HazeState?,
+) {
+    AnimatedVisibility(
+        visible = visible,
         enter = slideInVertically { it },
         exit = slideOutVertically { it },
         modifier =
@@ -71,105 +131,17 @@ fun BoxScope.HideOnScrollFAB(
                 }
                 Spacer(modifier = Modifier.height(12.dp))
             }
-            GlassCircleButton(
-                onClick = onClick,
-                size = 56.dp,
-                hazeState = hazeState,
-                forceFlat = true,
-            ) {
-                Icon(
-                    painter = painterResource(icon),
-                    contentDescription = null,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun BoxScope.HideOnScrollFAB(
-    visible: Boolean = true,
-    lazyListState: LazyGridState,
-    @DrawableRes icon: Int,
-    onClick: () -> Unit,
-    onRecognitionClick: (() -> Unit)? = null,
-    hazeState: HazeState? = null,
-) {
-    AnimatedVisibility(
-        visible = visible && lazyListState.isScrollingUp(),
-        enter = slideInVertically { it },
-        exit = slideOutVertically { it },
-        modifier =
-        Modifier
-            .align(Alignment.BottomEnd)
-            .windowInsetsPadding(
-                LocalPlayerAwareWindowInsets.current
-                    .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
-            ),
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(16.dp)
-        ) {
-            if (onRecognitionClick != null) {
+            if (onAiDjMixClick != null) {
                 GlassCircleButton(
-                    onClick = onRecognitionClick,
+                    onClick = onAiDjMixClick,
                     hazeState = hazeState,
-                    // Sacrifice: always flat — see LazyList overload comment.
                     forceFlat = true,
                 ) {
-                    SymbolIcon(symbol = sf("mic.fill"), contentDescription = stringResource(R.string.recognize_music), size = 20.dp)
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-            GlassCircleButton(
-                onClick = onClick,
-                size = 56.dp,
-                hazeState = hazeState,
-                forceFlat = true,
-            ) {
-                Icon(
-                    painter = painterResource(icon),
-                    contentDescription = null,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun BoxScope.HideOnScrollFAB(
-    visible: Boolean = true,
-    scrollState: ScrollState,
-    @DrawableRes icon: Int,
-    onClick: () -> Unit,
-    onRecognitionClick: (() -> Unit)? = null,
-    hazeState: HazeState? = null,
-) {
-    AnimatedVisibility(
-        visible = visible && scrollState.isScrollingUp(),
-        enter = slideInVertically { it },
-        exit = slideOutVertically { it },
-        modifier =
-        Modifier
-            .align(Alignment.BottomEnd)
-            .windowInsetsPadding(
-                LocalPlayerAwareWindowInsets.current
-                    .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
-            ),
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(16.dp)
-        ) {
-            if (onRecognitionClick != null) {
-                GlassCircleButton(
-                    onClick = onRecognitionClick,
-                    hazeState = hazeState,
-                    // Sacrifice: always flat — see LazyList overload comment.
-                    forceFlat = true,
-                ) {
-                    SymbolIcon(symbol = sf("mic.fill"), contentDescription = stringResource(R.string.recognize_music), size = 20.dp)
+                    Icon(
+                        painter = painterResource(R.drawable.sparks),
+                        contentDescription = stringResource(R.string.ai_dj_mix),
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
                 Spacer(modifier = Modifier.height(12.dp))
             }

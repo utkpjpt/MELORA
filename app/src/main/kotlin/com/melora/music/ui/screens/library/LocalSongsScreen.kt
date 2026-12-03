@@ -273,6 +273,7 @@ fun LocalSongsScreen(
                     ),
                 )
             },
+            onAiDjMixClick = { navController.navigate("ai_dj_set") },
             hazeState = hazeState,
         )
     }

@@ -227,6 +227,7 @@ fun ArtistSongsScreen(
                     ),
                 )
             },
+            onAiDjMixClick = { navController.navigate("ai_dj_set") },
         )
     }
 }

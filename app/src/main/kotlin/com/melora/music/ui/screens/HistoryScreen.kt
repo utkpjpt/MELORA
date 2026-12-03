@@ -490,7 +490,8 @@ fun HistoryScreen(
                             )
                         )
                     }
-                }
+                },
+                onAiDjMixClick = { navController.navigate("ai_dj_set") },
             )
 
             com.melora.music.ui.component.TopFadeBlur(

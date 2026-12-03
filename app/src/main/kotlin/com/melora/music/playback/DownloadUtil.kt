@@ -189,7 +189,7 @@ class DownloadUtil(
                 return@Factory dataSpec.withStream(it.first)
             }
 
-            val preferAac = appContext.dataStore.get(SaveDownloadsToMusicFolderKey, true)
+            val preferAac = false
             val playbackData = resolvePlaybackData(videoId, preferAac, if (upgrade) AudioQuality.HIGH else audioQuality)
             // The stored format and song row keep describing the current copy until the upgrade completes.
             if (upgrade) pendingUpgrades[videoId] = formatEntity(videoId, playbackData)
@@ -397,9 +397,6 @@ class DownloadUtil(
                                     return@launch
                                 }
                                 registerDuplicate(download.request.id)
-                                if (appContext.dataStore.get(SaveDownloadsToMusicFolderKey, true)) {
-                                    exportToMusicFolder(download.request.id)
-                                }
                             }
                             Download.STATE_FAILED,
                             Download.STATE_STOPPED,
@@ -485,30 +482,12 @@ class DownloadUtil(
         }
         database.query { upsert(better) }
         downloadCache.removeResource(songId)
-        if (appContext.dataStore.get(SaveDownloadsToMusicFolderKey, true)) exportToMusicFolder(songId, key)
     }
 
     private suspend fun exportToMusicFolder(songId: String, cacheKey: String = songId) {
-        val song = database.song(songId).first() ?: return
-        val format = database.format(songId).first()
-        val lyrics = database.lyrics(songId).first()?.lyrics
-            ?: optionalSidecar { lyricsHelper.getLyrics(song.toMediaMetadata()).lyrics }
-        val video = if (song.song.isLocal) null else optionalSidecar { YTPlayerUtils.videoStream(songId) }
-        currentCoroutineContext().ensureActive()
-        DownloadExporter.export(
-            context = appContext,
-            cache = downloadCache,
-            pkg = DownloadExporter.Package(
-                songId = cacheKey,
-                title = song.song.title,
-                artist = song.artists.joinToString { it.name },
-                album = song.album?.title,
-                audioMimeType = format?.mimeType,
-                lyrics = lyrics?.takeUnless { it == com.melora.music.db.entities.LyricsEntity.LYRICS_NOT_FOUND },
-                coverUrl = song.song.thumbnailUrl,
-                video = video,
-            ),
-        )
+        // Keep downloaded audio and artwork strictly inside the app's private storage
+        // so songs and covers never appear in Android Gallery or public MediaStore folders.
+        return
     }
 
     private suspend fun <T> optionalSidecar(fetch: suspend () -> T): T? = try {

@@ -786,7 +786,10 @@ fun HomeScreen(
                         },
                         onRecognitionClick = {
                             navController.navigate("recognition")
-                        }
+                        },
+                        onAiDjMixClick = {
+                            navController.navigate("ai_dj_set")
+                        },
                     )
                 }
             }

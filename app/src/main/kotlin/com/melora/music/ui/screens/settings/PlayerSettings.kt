@@ -86,10 +86,6 @@ fun PlayerSettings(
         AutoDownloadOnLikeKey,
         defaultValue = true
     )
-    val (saveDownloadsToMusic, onSaveDownloadsToMusicChange) = rememberPreference(
-        com.melora.music.constants.SaveDownloadsToMusicFolderKey,
-        defaultValue = true
-    )
     val (similarContentEnabled, similarContentEnabledChange) = rememberPreference(
         key = SimilarContent,
         defaultValue = true
@@ -321,18 +317,6 @@ fun PlayerSettings(
                                 )
                             },
                             onClick = { onAutoDownloadOnLikeChange(!autoDownloadOnLike) }
-                        ),
-                        IosSettingsItem(
-                            icon = painterResource(R.drawable.download),
-                            title = { Text(stringResource(R.string.save_downloads_to_music)) },
-                            description = { Text(stringResource(R.string.save_downloads_to_music_desc)) },
-                            trailingContent = {
-                                Switch(
-                                    checked = saveDownloadsToMusic,
-                                    onCheckedChange = onSaveDownloadsToMusicChange
-                                )
-                            },
-                            onClick = { onSaveDownloadsToMusicChange(!saveDownloadsToMusic) }
                         )
                     )
                 )

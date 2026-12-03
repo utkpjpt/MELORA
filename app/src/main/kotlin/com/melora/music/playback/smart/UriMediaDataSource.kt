@@ -27,7 +27,12 @@ internal class UriMediaDataSource private constructor(
 
     companion object {
         fun open(context: Context, uri: Uri): UriMediaDataSource? = runCatching {
-            val descriptor = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
+            val descriptor = if (uri.scheme == null || uri.scheme == "file") {
+                val path = uri.path ?: return null
+                ParcelFileDescriptor.open(java.io.File(path), ParcelFileDescriptor.MODE_READ_ONLY)
+            } else {
+                context.contentResolver.openFileDescriptor(uri, "r") ?: return null
+            }
             UriMediaDataSource(descriptor, FileInputStream(descriptor.fileDescriptor).channel)
         }.getOrNull()
     }

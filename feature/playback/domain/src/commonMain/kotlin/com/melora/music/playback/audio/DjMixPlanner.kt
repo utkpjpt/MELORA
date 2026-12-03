@@ -33,9 +33,9 @@ object DjMixPlanner {
     private const val MIN_CONFIDENCE_FOR_SMART = 0.20f
     private const val MIN_CONFIDENCE_FOR_FULL = 0.45f
 
-    private const val MAX_FULL_STRETCH_PERCENT = 0.06f
+    private const val MAX_FULL_STRETCH_PERCENT = 0.08f
 
-    private const val MAX_SMART_STRETCH_PERCENT = 0.06f
+    private const val MAX_SMART_STRETCH_PERCENT = 0.08f
 
     private val OCTAVE_FACTORS = floatArrayOf(0.5f, 1f, 2f)
 

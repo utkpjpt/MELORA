@@ -42,20 +42,34 @@ object AudioCache {
         val fromDownload: Boolean = false,
     )
 
+    /** Optional lookup from a song ID to its deduplicated download storage key. */
+    var alternateCacheKeyFor: ((String) -> String?)? = null
+
+    /** Optional lookup indicating whether a download is completely stored offline. */
+    var isDownloadCompleted: ((String) -> Boolean)? = null
+
     fun renditionsOf(uri: Uri): List<Rendition> {
         if (!::cache.isInitialized) return emptyList()
         val videoId = uri.getQueryParameter("v") ?: return emptyList()
         val siblingPrefix = "$videoId#"
+        val altKey = alternateCacheKeyFor?.invoke(videoId)?.takeIf { it.isNotBlank() && it != videoId }
+        val altPrefix = altKey?.let { "$it#" }
         return buildList {
             for ((source, fromDownload) in listOfNotNull(cache to false, downloadCache?.let { it to true })) {
                 for (key in source.keys) {
-                    if (key != videoId && !key.startsWith(siblingPrefix)) continue
+                    val matchesPrimary = key == videoId || key.startsWith(siblingPrefix)
+                    val matchesAlt = altKey != null && (key == altKey || (altPrefix != null && key.startsWith(altPrefix)))
+                    if (!matchesPrimary && !matchesAlt) continue
                     val contentLength = ContentMetadata.getContentLength(source.getContentMetadata(key))
                     val prefix = source.getCachedLength(key, 0, Long.MAX_VALUE).coerceAtLeast(0L)
+                    val completedInIndex = fromDownload && (
+                        isDownloadCompleted?.invoke(videoId) == true ||
+                            (altKey != null && isDownloadCompleted?.invoke(altKey) == true)
+                        )
                     add(
                         Rendition(
                             key = key,
-                            isComplete = contentLength > 0 && prefix >= contentLength,
+                            isComplete = (contentLength > 0 && prefix >= contentLength) || (completedInIndex && prefix > 0L),
                             cachedPrefix = prefix,
                             contentLength = contentLength.coerceAtLeast(0L),
                             fromDownload = fromDownload,
@@ -78,7 +92,9 @@ object AudioCache {
             factory.setUpstreamDataSourceFactory(analyzerUpstream)
         }
         val canFetch = fetchUri != null && analyzerUpstream != null
-        val readableLength = rendition.contentLength.takeIf { it > 0 && (rendition.isComplete || canFetch) }
+        val knownSize = rendition.contentLength.takeIf { it > 0 }
+            ?: rendition.cachedPrefix.takeIf { rendition.isComplete && it > 0 }
+        val readableLength = knownSize?.takeIf { rendition.isComplete || canFetch }
             ?: C.LENGTH_UNSET.toLong()
         return CacheMediaDataSource(factory.createDataSource(), fetchUri ?: uri, rendition.key, readableLength)
     }

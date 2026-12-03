@@ -490,7 +490,8 @@ fun StatsScreen(
                                 items = mostPlayedSongs.map { it.toMediaMetadata().toMediaItem() }.shuffled()
                             )
                         )
-                    }
+                    },
+                    onAiDjMixClick = { navController.navigate("ai_dj_set") },
                 )
             }
 

@@ -21,6 +21,8 @@ import com.melora.music.extensions.toMediaItem
 import com.melora.music.playback.audio.DjSetOrderer
 import com.melora.music.playback.dj.BeatGrid
 import com.melora.music.playback.dj.MusicalKey
+import com.melora.music.utils.dataStore
+import com.melora.music.utils.get
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -53,6 +55,8 @@ data class AiDjSetResult(
     val orderedIds: List<String>,
     /** Resolved YouTube songs, keyed by id; excludes the local seed song. */
     val songsById: Map<String, SongItem>,
+    /** Local or downloaded library songs selected by fallback/matching, keyed by id. */
+    val localSongsById: Map<String, Song> = emptyMap(),
     /** Local library song used as the seed, if any. */
     val seedSong: Song?,
 )
@@ -84,6 +88,7 @@ object AiDjSetBuilder {
             ?.let { (it / ASSUMED_AVERAGE_SONG_SECONDS).toInt().coerceAtLeast(1) }
             ?: songCount
         val trimmedPrompt = prompt?.trim().orEmpty()
+        val librarySongs = database.allSearchableSongs().first()
         if (trimmedPrompt.isEmpty() && seedSongId.isNullOrBlank()) {
             onLog("Need a vibe or a song to start from.")
             return@withContext null
@@ -103,35 +108,42 @@ object AiDjSetBuilder {
         }
         val useAi = trimmedPrompt.isNotEmpty() || (concertMode && conceptLabel.isNotBlank())
 
-        if (concertMode && conceptLabel.isNotBlank()) {
-            // Search the concert theme directly to give the AI relevant candidates.
-            YouTube.search(conceptLabel, SearchFilter.FILTER_SONG).getOrNull()
-                ?.items?.filterIsInstance<SongItem>()
-                ?.forEach { if (it.id != seedSongId) related.putIfAbsent(it.id, it) }
+        // Always search YouTube with normalized general prompt queries so any free-form prompt
+        // yields strong candidates even when AI is unconfigured or returns partial output.
+        if (conceptLabel.isNotBlank()) {
+            gatherPromptCandidates(
+                conceptLabel = conceptLabel,
+                seedSongId = seedSongId,
+                target = related,
+                minDesired = effectiveSongCount.coerceAtLeast(12),
+            )
         }
 
         val chosenSongs = mutableListOf<ChosenSong>()
         var usedAi = false
 
         if (useAi) {
-            onLog(
-                if (concertMode) "Asking AI to design a concert set for \"$conceptLabel\"..."
-                else "Asking AI to pick songs for the vibe..."
-            )
-            val librarySongs = database.allSearchableSongs().first().take(MAX_LIBRARY_CANDIDATES)
-            val poolJson = buildCandidatePool(related.values, librarySongs)
-
-            val systemPrompt = buildAiPrompt(conceptLabel, poolJson, effectiveSongCount, concertMode)
-
-            val response = AiChatClient.complete(context, systemPrompt, conceptLabel, onLog)
-            chosenSongs += parseAiResponse(response, onLog)
-            usedAi = chosenSongs.isNotEmpty()
-            if (usedAi) {
-                onLog("AI picked: " + chosenSongs.joinToString { "${it.title} — ${it.artist} [${it.role}]" })
+            val hasApiKey = context.dataStore.get(com.melora.music.constants.OpenRouterApiKey, "").isNotBlank()
+            if (hasApiKey) {
+                onLog(
+                    if (concertMode) "Asking AI to design a concert set for \"$conceptLabel\"..."
+                    else "Asking AI to pick songs for \"$conceptLabel\"..."
+                )
+                val poolJson = buildCandidatePool(related.values, librarySongs.take(MAX_LIBRARY_CANDIDATES))
+                val systemPrompt = buildAiPrompt(conceptLabel, poolJson, effectiveSongCount, concertMode)
+                val response = AiChatClient.complete(context, systemPrompt, conceptLabel, onLog)
+                chosenSongs += parseAiResponse(response, onLog)
+                usedAi = chosenSongs.isNotEmpty()
+                if (usedAi) {
+                    onLog("AI picked: " + chosenSongs.joinToString { "${it.title} — ${it.artist} [${it.role}]" })
+                }
+            } else {
+                onLog("Building playlist directly from \"$conceptLabel\" matches & library...")
             }
         }
 
         val resolved = LinkedHashMap<String, SongItem>()
+        val localSelected = LinkedHashMap<String, Song>()
         val roleById = mutableMapOf<String, String>()
         val unmatched = mutableListOf<String>()
 
@@ -143,30 +155,64 @@ object AiDjSetBuilder {
                     resolved[item.id] = item
                     roleById[item.id] = chosen.role
                 } else {
-                    unmatched += chosen.title
+                    val localHit = findBestLocalSongMatch(chosen, librarySongs, seedSongId, localSelected.keys)
+                    if (localHit != null) {
+                        localSelected[localHit.id] = localHit
+                        roleById[localHit.id] = chosen.role
+                    } else {
+                        unmatched += chosen.title
+                    }
                 }
             }
-        } else {
-            addRelatedSongs(resolved, related.values, targetDurationSeconds, effectiveSongCount)
-            onLog("Using ${resolved.size} related songs directly (no vibe given).")
         }
 
-        if (resolved.isEmpty()) {
-            onLog("No songs found.")
+        // Fill missing slots from prompt search / related songs so no valid prompt returns empty.
+        addRelatedSongs(
+            target = resolved,
+            relatedSongs = related.values.filter { it.id !in resolved },
+            targetDurationSeconds = targetDurationSeconds,
+            songCount = effectiveSongCount,
+        )
+
+        // If still under target (e.g. offline mode or narrow search), fill from ranked library songs.
+        if (resolved.size + localSelected.size < effectiveSongCount) {
+            val rankedLocal = rankLibrarySongsForPrompt(
+                librarySongs = librarySongs,
+                prompt = conceptLabel,
+                excludeIds = buildSet {
+                    seedSongId?.let(::add)
+                    addAll(resolved.keys)
+                    addAll(localSelected.keys)
+                },
+            )
+            val remaining = (effectiveSongCount - resolved.size - localSelected.size).coerceAtLeast(0)
+            rankedLocal.take(remaining).forEach { song ->
+                localSelected[song.id] = song
+            }
+        }
+
+        if (resolved.isEmpty() && localSelected.isEmpty() && seedSong == null) {
+            onLog("No playable songs found for \"$conceptLabel\". Connect to the internet or add songs to your library.")
             return@withContext null
         }
 
         val method = when {
             concertMode && usedAi -> "AI-designed concert set for \"$conceptLabel\" (opener, rising, peak, closer)"
-            usedAi && trimmedPrompt.isNotEmpty() -> "AI-curated from your vibe"
+            usedAi && trimmedPrompt.isNotEmpty() -> "AI-curated from \"$conceptLabel\""
+            trimmedPrompt.isNotEmpty() && resolved.isEmpty() -> "Matched from your offline library for \"$conceptLabel\""
+            trimmedPrompt.isNotEmpty() -> "Matched from \"$conceptLabel\""
             seedSong != null -> "Related songs for \"${seedSong.song.title}\", no AI involved"
             else -> "Related songs, no AI involved"
         }
 
         onLog("Ordering for the mix...")
+        val allIds = buildList {
+            addAll(resolved.keys)
+            addAll(localSelected.keys)
+        }
         val orderedIds = orderSongs(
             database = database,
-            songIds = resolved.keys,
+            songIds = allIds,
             roleById = roleById,
             concertMode = concertMode,
             seedSongId = seedSongId,
@@ -183,11 +229,14 @@ object AiDjSetBuilder {
         onLog("Done! Built \"$name\" with ${orderedIds.size} songs.")
         AiDjSetResult(
             playlistName = name,
-            orderedTitles = orderedIds.map { id -> resolved[id]?.title ?: seedTitle.takeIf { id == seedSongId } ?: id },
+            orderedTitles = orderedIds.map { id ->
+                resolved[id]?.title ?: localSelected[id]?.song?.title ?: seedTitle.takeIf { id == seedSongId } ?: id
+            },
             unmatchedTitles = unmatched,
             method = method,
             orderedIds = orderedIds,
             songsById = resolved,
+            localSongsById = localSelected,
             seedSong = seedSong,
         )
     }
@@ -199,16 +248,111 @@ object AiDjSetBuilder {
         songCount: Int,
     ) {
         if (targetDurationSeconds == null) {
-            relatedSongs.take(songCount).forEach { target[it.id] = it }
+            for (song in relatedSongs) {
+                if (target.size >= songCount) break
+                target.putIfAbsent(song.id, song)
+            }
             return
         }
 
-        var totalSeconds = 0L
+        var totalSeconds = target.values.sumOf { (it.duration ?: ASSUMED_AVERAGE_SONG_SECONDS).toLong() }
         for (song in relatedSongs) {
             if (totalSeconds >= targetDurationSeconds) break
-            target[song.id] = song
-            totalSeconds += song.duration ?: ASSUMED_AVERAGE_SONG_SECONDS
+            if (target.putIfAbsent(song.id, song) == null) {
+                totalSeconds += song.duration ?: ASSUMED_AVERAGE_SONG_SECONDS
+            }
         }
+    }
+
+    private suspend fun gatherPromptCandidates(
+        conceptLabel: String,
+        seedSongId: String?,
+        target: LinkedHashMap<String, SongItem>,
+        minDesired: Int,
+    ) {
+        for (query in buildPromptSearchQueries(conceptLabel)) {
+            if (target.size >= minDesired) break
+            val found = runCatching {
+                YouTube.search(query, SearchFilter.FILTER_SONG).getOrNull()
+                    ?.items?.filterIsInstance<SongItem>()
+                    .orEmpty()
+            }.getOrDefault(emptyList())
+            found.forEach { item ->
+                if (item.id != seedSongId) target.putIfAbsent(item.id, item)
+            }
+        }
+    }
+
+    internal fun buildPromptSearchQueries(rawPrompt: String): List<String> {
+        val cleaned = rawPrompt.trim().replace(Regex("\\s+"), " ")
+        if (cleaned.isEmpty()) return emptyList()
+        val stripped = cleaned
+            .replace(
+                Regex("(?i)\\b(make me a|create a|generate a|build me|play some|give me|songs for|music for|playlist for|playlist of|mix of|songs|music|playlist|vibe|vibes|mood|set)\\b"),
+                " ",
+            )
+            .replace(Regex("[^\\p{L}\\p{N}\\s'-]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val queries = LinkedHashSet<String>()
+        queries += cleaned
+        if (stripped.length >= 2 && !stripped.equals(cleaned, ignoreCase = true)) {
+            queries += stripped
+        }
+        val base = stripped.ifBlank { cleaned }
+        if (!base.contains("songs", ignoreCase = true) && !base.contains("music", ignoreCase = true)) {
+            queries += "$base songs"
+        }
+        val words = base.split(' ').filter { it.length >= 3 }
+        if (words.size > 3) {
+            queries += words.take(3).joinToString(" ")
+        }
+        return queries.toList()
+    }
+
+    private fun findBestLocalSongMatch(
+        chosen: ChosenSong,
+        librarySongs: List<Song>,
+        seedSongId: String?,
+        alreadyChosen: Set<String>,
+    ): Song? {
+        val title = chosen.title.trim()
+        if (title.isBlank()) return null
+        val artist = chosen.artist.trim()
+        return librarySongs.firstOrNull { song ->
+            song.id != seedSongId &&
+                song.id !in alreadyChosen &&
+                song.song.title.contains(title, ignoreCase = true) &&
+                (artist.isBlank() || song.artists.any { it.name.contains(artist, ignoreCase = true) })
+        } ?: librarySongs.firstOrNull { song ->
+            song.id != seedSongId &&
+                song.id !in alreadyChosen &&
+                song.song.title.equals(title, ignoreCase = true)
+        }
+    }
+
+    private fun rankLibrarySongsForPrompt(
+        librarySongs: List<Song>,
+        prompt: String,
+        excludeIds: Set<String>,
+    ): List<Song> {
+        val tokens = prompt.lowercase()
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 2 }
+            .distinct()
+        val eligible = librarySongs.filter { it.id !in excludeIds }
+        if (tokens.isEmpty()) return eligible.sortedByDescending { it.song.isDownloaded || it.song.isLocal }
+        return eligible.sortedWith(
+            compareByDescending<Song> { song ->
+                val haystack = buildString {
+                    append(song.song.title.lowercase()).append(' ')
+                    append(song.artists.joinToString(" ") { it.name.lowercase() }).append(' ')
+                    append(song.album?.title?.lowercase().orEmpty())
+                }
+                tokens.count { token -> haystack.contains(token) }
+            }.thenByDescending { it.song.isDownloaded || it.song.isLocal }
+                .thenByDescending { it.song.totalPlayTime }
+        )
     }
 
     private fun playlistName(
@@ -286,8 +430,16 @@ object AiDjSetBuilder {
                         } else {
                             "${chosen.title} ${chosen.artist}"
                         }
-                        YouTube.search(query, SearchFilter.FILTER_SONG).getOrNull()
-                            ?.items?.filterIsInstance<SongItem>()?.firstOrNull()
+                        runCatching {
+                            YouTube.search(query, SearchFilter.FILTER_SONG).getOrNull()
+                                ?.items?.filterIsInstance<SongItem>()?.firstOrNull()
+                                ?: if (chosen.artist.isNotBlank()) {
+                                    YouTube.search(chosen.title, SearchFilter.FILTER_SONG).getOrNull()
+                                        ?.items?.filterIsInstance<SongItem>()?.firstOrNull()
+                                } else {
+                                    null
+                                }
+                        }.getOrNull()
                     }
 
                     val completed = completedCount.incrementAndGet()
@@ -413,20 +565,48 @@ object AiDjSetBuilder {
         onLog: suspend (String) -> Unit,
     ): List<ChosenSong> {
         val chosenSongs = mutableListOf<ChosenSong>()
-        if (response == null) return chosenSongs
+        if (response.isNullOrBlank()) return chosenSongs
 
-        try {
-            val songs = JSONArray(AiRequests.jsonPart(response, '['))
-            for (index in 0 until songs.length()) {
-                val song = songs.optJSONObject(index) ?: continue
-                val title = song.optString("title")
-                if (title.isBlank()) continue
-
-                val role = song.optString("role").lowercase().takeIf { it in CONCERT_ROLES } ?: "peak"
-                chosenSongs += ChosenSong(title, song.optString("artist"), role)
+        val arrayCandidate = runCatching {
+            val trimmed = AiRequests.jsonPart(response, '[')
+            if (trimmed.trimStart().startsWith("[")) {
+                JSONArray(trimmed)
+            } else {
+                val obj = JSONObject(AiRequests.jsonPart(response, '{'))
+                listOf("songs", "tracks", "playlist", "set", "items")
+                    .firstNotNullOfOrNull { obj.optJSONArray(it) }
             }
-        } catch (e: Exception) {
-            onLog("Couldn't parse the AI response, falling back to related songs.")
+        }.getOrNull()
+
+        if (arrayCandidate != null) {
+            for (index in 0 until arrayCandidate.length()) {
+                val song = arrayCandidate.optJSONObject(index) ?: continue
+                val title = song.optString("title").ifBlank { song.optString("name") }
+                if (title.isBlank()) continue
+                val artist = song.optString("artist").ifBlank { song.optString("artists") }
+                val role = song.optString("role").lowercase().takeIf { it in CONCERT_ROLES } ?: "peak"
+                chosenSongs += ChosenSong(title, artist, role)
+            }
+        }
+
+        if (chosenSongs.isEmpty()) {
+            // Fall back to plain numbered/bulleted lists when a model answers in prose.
+            response.lineSequence()
+                .map { it.trim().replace(Regex("^[-*•\\d.)\\s]+"), "").trim() }
+                .filter { it.length >= 3 && !it.startsWith("{") && !it.startsWith("`") }
+                .forEach { line ->
+                    val sep = listOf(" — ", " – ", " - ", " by ").firstOrNull { line.contains(it, ignoreCase = true) }
+                    if (sep != null) {
+                        val parts = line.split(sep, limit = 2, ignoreCase = true)
+                        val t = parts[0].trim().trim('"', '\'')
+                        val a = parts.getOrNull(1).orEmpty().trim().trim('"', '\'')
+                        if (t.isNotBlank()) chosenSongs += ChosenSong(t, a, "peak")
+                    }
+                }
+        }
+
+        if (chosenSongs.isEmpty()) {
+            onLog("Using prompt search & library matching for your mix.")
         }
         return chosenSongs
     }
@@ -441,12 +621,14 @@ object AiDjSetBuilder {
                 name = result.playlistName,
                 bookmarkedAt = LocalDateTime.now(),
                 lastUpdateTime = LocalDateTime.now(),
-                thumbnailUrl = result.seedSong?.song?.thumbnailUrl ?: result.songsById.values.firstOrNull()?.thumbnail,
+                thumbnailUrl = result.seedSong?.song?.thumbnailUrl
+                    ?: result.songsById.values.firstOrNull()?.thumbnail
+                    ?: result.localSongsById.values.firstOrNull()?.song?.thumbnailUrl,
                 isEditable = true,
             )
         )
         result.orderedIds.forEachIndexed { index, id ->
-            // The seed is already in the database; only insert its playlist mapping.
+            // Local/seed songs are already in the database; only insert playlist mapping for them.
             result.songsById[id]?.let { item ->
                 database.upsert(
                     SongEntity(
@@ -463,8 +645,10 @@ object AiDjSetBuilder {
     }
 }
 
-/** Converts the ordered set, including its local seed, into playable queue items. */
+/** Converts the ordered set, including its local seed and matched library tracks, into playable queue items. */
 
 fun AiDjSetResult.toMediaItems(): List<MediaItem> = orderedIds.mapNotNull { id ->
-    songsById[id]?.toMediaItem() ?: seedSong?.takeIf { it.song.id == id }?.toMediaItem()
+    songsById[id]?.toMediaItem()
+        ?: localSongsById[id]?.toMediaItem()
+        ?: seedSong?.takeIf { it.song.id == id }?.toMediaItem()
 }
